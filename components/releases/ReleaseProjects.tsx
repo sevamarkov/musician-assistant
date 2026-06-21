@@ -1,0 +1,440 @@
+"use client"
+
+import Link from "next/link"
+import { FormEvent, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
+import {
+  RELEASE_AUDIO_BUCKET,
+  buildReleaseSlugWithId,
+  buildReleaseSlug,
+  buildUniqueReleaseSlug,
+  formatReleaseDate,
+  isMp3File,
+  sanitizeStorageFilename,
+} from "@/lib/releases"
+import { supabase } from "@/lib/supabase"
+import { ReleaseProject } from "@/types/release"
+
+type ReleaseProjectsProps = {
+  userId: string
+  artistId?: string | null
+  releases: ReleaseProject[]
+  loading: boolean
+  errorMessage: string
+  onCreated: (release: ReleaseProject) => void
+  onDeleted: (releaseId: string) => void
+}
+
+export default function ReleaseProjects({
+  userId,
+  artistId,
+  releases,
+  loading,
+  errorMessage,
+  onCreated,
+  onDeleted,
+}: ReleaseProjectsProps) {
+  const router = useRouter()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const [title, setTitle] = useState("")
+  const [file, setFile] = useState<File | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState("")
+  const [deleteError, setDeleteError] = useState("")
+  const [deletingReleaseId, setDeletingReleaseId] = useState<string | null>(null)
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setFormError("")
+
+    const trimmedTitle = title.trim()
+    if (!trimmedTitle) {
+      setFormError("Add a release title.")
+      return
+    }
+
+    if (!file) {
+      setFormError("Choose an MP3 file.")
+      return
+    }
+
+    if (!isMp3File(file)) {
+      setFormError("Only MP3 audio files are supported for this MVP.")
+      return
+    }
+
+    setSubmitting(true)
+
+    const releaseId = crypto.randomUUID()
+    const baseSlug = buildReleaseSlug(trimmedTitle)
+    const { data: existingRelease, error: slugError } = await supabase
+      .from("releases")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("slug", baseSlug)
+      .maybeSingle()
+
+    if (slugError) {
+      setFormError(`Could not check release slug: ${slugError.message}`)
+      setSubmitting(false)
+      return
+    }
+
+    const slug = buildUniqueReleaseSlug(baseSlug, releaseId, Boolean(existingRelease))
+    const { data: release, error: insertError } = await supabase
+      .from("releases")
+      .insert({
+        id: releaseId,
+        user_id: userId,
+        artist_id: artistId ?? null,
+        title: trimmedTitle,
+        slug,
+        status: "draft",
+        audio_original_filename: file.name,
+        audio_file_size: file.size,
+      })
+      .select("*")
+      .single()
+
+    if (insertError || !release) {
+      if (insertError?.code !== "23505" || slug !== baseSlug) {
+        setFormError(`Could not create release: ${insertError?.message ?? "No release returned."}`)
+        setSubmitting(false)
+        return
+      }
+
+      const fallbackSlug = buildReleaseSlugWithId(baseSlug, releaseId)
+      const { data: fallbackRelease, error: fallbackInsertError } = await supabase
+        .from("releases")
+        .insert({
+          id: releaseId,
+          user_id: userId,
+          artist_id: artistId ?? null,
+          title: trimmedTitle,
+          slug: fallbackSlug,
+          status: "draft",
+          audio_original_filename: file.name,
+          audio_file_size: file.size,
+        })
+        .select("*")
+        .single()
+
+      if (fallbackInsertError || !fallbackRelease) {
+        setFormError(`Could not create release: ${fallbackInsertError?.message ?? "No release returned."}`)
+        setSubmitting(false)
+        return
+      }
+
+      await uploadReleaseAudio(fallbackRelease as ReleaseProject, file)
+      return
+    }
+
+    await uploadReleaseAudio(release as ReleaseProject, file)
+  }
+
+  const uploadReleaseAudio = async (savedRelease: ReleaseProject, audioFile: File) => {
+    const storagePath = `${userId}/${savedRelease.id}/${sanitizeStorageFilename(audioFile.name)}`
+    const { error: uploadError } = await supabase.storage
+      .from(RELEASE_AUDIO_BUCKET)
+      .upload(storagePath, audioFile, {
+        contentType: audioFile.type || "audio/mpeg",
+        upsert: false,
+      })
+
+    if (uploadError) {
+      setFormError(`Release created, but audio upload failed: ${uploadError.message}`)
+      setSubmitting(false)
+      return
+    }
+
+    const { data: updatedRelease, error: updateError } = await supabase
+      .from("releases")
+      .update({
+        audio_storage_path: storagePath,
+        audio_original_filename: audioFile.name,
+        audio_file_size: audioFile.size,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", savedRelease.id)
+      .eq("user_id", userId)
+      .select("*")
+      .single()
+
+    if (updateError || !updatedRelease) {
+      setFormError(`Audio uploaded, but release could not be updated: ${updateError?.message ?? "No release returned."}`)
+      setSubmitting(false)
+      return
+    }
+
+    const savedUpdatedRelease = updatedRelease as ReleaseProject
+    const tasksCreated = await createInitialReleaseTasks(savedUpdatedRelease.id)
+
+    if (!tasksCreated) {
+      setSubmitting(false)
+      return
+    }
+
+    if (savedUpdatedRelease.release_date) {
+      const generated = await generateReleaseTasks(savedUpdatedRelease.id)
+
+      if (!generated) {
+        setSubmitting(false)
+        return
+      }
+    }
+
+    onCreated(savedUpdatedRelease)
+    router.push(`/dashboard/releases/${savedUpdatedRelease.slug}`)
+  }
+
+  const generateReleaseTasks = async (releaseId: string) => {
+    const response = await fetch("/api/releases/generate-tasks", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ releaseId }),
+    })
+    const result = await response.json().catch(() => null)
+
+    if (!response.ok || !result?.success) {
+      setFormError(result?.error ?? result?.message ?? "Release created, but timeline tasks could not be generated.")
+      return false
+    }
+
+    return true
+  }
+
+  const createInitialReleaseTasks = async (releaseId: string) => {
+    const now = new Date()
+    const uploadDate = formatLocalDate(now)
+    const completedAt = now.toISOString()
+
+    const { error } = await supabase.from("release_tasks").insert([
+      {
+        release_id: releaseId,
+        user_id: userId,
+        title: "Upload release",
+        description: "Audio file uploaded to ReleaseBud.",
+        task_type: "automatic",
+        status: "completed",
+        due_date: uploadDate,
+        completed_at: completedAt,
+        sort_order: 1,
+        task_code: "upload_track",
+        milestone_number: 0,
+        milestone_name: "Setup",
+        priority: "critical",
+        depends_on_task_code: null,
+        content_pool_type: null,
+        icon_name: "Upload",
+      },
+      {
+        release_id: releaseId,
+        user_id: userId,
+        title: "Retrieve track data",
+        description: "Analyze the uploaded track and retrieve metadata such as BPM, key, mood, energy, and danceability.",
+        task_type: "triggered",
+        status: "pending",
+        due_date: uploadDate,
+        sort_order: 2,
+        task_code: "retrieve_track_data",
+        milestone_number: 0,
+        milestone_name: "Setup",
+        priority: "critical",
+        depends_on_task_code: "upload_track",
+        content_pool_type: null,
+        icon_name: "AudioLines",
+      },
+    ])
+
+    if (error) {
+      setFormError(`Release created, but timeline tasks could not be created: ${error.message}`)
+      return false
+    }
+
+    return true
+  }
+
+  const deleteRelease = async (release: ReleaseProject) => {
+    const confirmed = window.confirm(`Delete "${release.title}" and all of its project data? This cannot be undone.`)
+    if (!confirmed) return
+
+    setDeleteError("")
+    setDeletingReleaseId(release.id)
+
+    if (release.audio_storage_path) {
+      const { error: storageError } = await supabase.storage
+        .from(RELEASE_AUDIO_BUCKET)
+        .remove([release.audio_storage_path])
+
+      if (storageError) {
+        setDeleteError(`Could not delete release audio: ${storageError.message}`)
+        setDeletingReleaseId(null)
+        return
+      }
+    }
+
+    const { error: tasksError } = await supabase
+      .from("release_tasks")
+      .delete()
+      .eq("user_id", userId)
+      .eq("release_id", release.id)
+
+    if (tasksError) {
+      setDeleteError(`Could not delete release tasks: ${tasksError.message}`)
+      setDeletingReleaseId(null)
+      return
+    }
+
+    const { error: releaseError } = await supabase
+      .from("releases")
+      .delete()
+      .eq("user_id", userId)
+      .eq("id", release.id)
+
+    setDeletingReleaseId(null)
+
+    if (releaseError) {
+      setDeleteError(`Could not delete release: ${releaseError.message}`)
+      return
+    }
+
+    onDeleted(release.id)
+  }
+
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.35)] backdrop-blur">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--brand-accent,#FFD84D)]">Projects</p>
+          <h2 className="mt-1 text-2xl font-semibold text-white">Release Projects</h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowForm((current) => !current)}
+          className="inline-flex items-center justify-center rounded-lg border border-[var(--brand-accent,#FFD84D)]/35 bg-[var(--brand-accent,#FFD84D)] px-4 py-2 text-sm font-semibold text-[var(--brand-accent-foreground,#0F172A)] transition hover:brightness-110"
+        >
+          {showForm ? "Close Form" : "Create New Release"}
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={handleSubmit} className="mt-5 grid gap-4 rounded-xl border border-white/12 bg-white/[0.04] p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,320px)_auto] md:items-end">
+          <label className="block">
+            <span className="text-sm font-medium text-slate-200">Release / track title</span>
+            <input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              disabled={submitting}
+              className="mt-2 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-[var(--brand-accent,#FFD84D)]"
+              placeholder="Midnight Demo"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-sm font-medium text-slate-200">Audio file</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".mp3,audio/mpeg"
+              disabled={submitting}
+              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              className="mt-2 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-slate-200 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white"
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {submitting ? "Creating..." : "Create Project"}
+          </button>
+
+          {formError && <p className="text-sm text-red-300 md:col-span-3">{formError}</p>}
+        </form>
+      )}
+
+      {errorMessage && <p className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{errorMessage}</p>}
+      {deleteError && <p className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{deleteError}</p>}
+
+      <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => setShowForm(true)}
+          className="min-h-44 rounded-xl border border-dashed border-[var(--brand-accent,#FFD84D)]/45 bg-white/[0.03] p-5 text-left transition hover:border-[var(--brand-accent,#FFD84D)] hover:bg-white/[0.06]"
+        >
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--brand-accent,#FFD84D)] text-xl font-semibold text-[var(--brand-accent-foreground,#0F172A)]">+</span>
+          <span className="mt-4 block text-lg font-semibold text-white">Create New Release</span>
+          <span className="mt-2 block text-sm leading-6 text-slate-400">Start a dedicated workspace for a new track or release.</span>
+        </button>
+
+        {loading && (
+          <div className="min-h-44 rounded-xl border border-white/12 bg-white/[0.04] p-5 text-sm text-slate-300">
+            Loading releases...
+          </div>
+        )}
+
+        {!loading && releases.map((release) => (
+          <article
+            key={release.id}
+            className="relative min-h-44 rounded-xl border border-white/12 bg-white/[0.05] p-5 transition hover:-translate-y-0.5 hover:border-[var(--brand-accent,#FFD84D)]/55 hover:bg-white/[0.08]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <Link href={`/dashboard/releases/${release.slug}`} className="min-w-0 flex-1">
+                <h3 className="truncate text-lg font-semibold text-white">{release.title}</h3>
+              </Link>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full border border-white/15 bg-slate-950/70 px-2.5 py-1 text-xs font-medium capitalize text-slate-200">
+                  {release.status || "draft"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => deleteRelease(release)}
+                  disabled={deletingReleaseId === release.id}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-300/25 bg-red-500/10 text-red-200 transition hover:border-red-300/45 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  aria-label={`Delete ${release.title}`}
+                  title="Delete release project"
+                >
+                  <TrashIcon />
+                </button>
+              </div>
+            </div>
+            <dl className="mt-5 space-y-3 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-400">Release date</dt>
+                <dd className="text-right text-slate-100">{formatReleaseDate(release.release_date)}</dd>
+              </div>
+            </dl>
+            <Link href={`/dashboard/releases/${release.slug}`} className="mt-5 inline-flex text-xs font-semibold uppercase tracking-[0.18em] text-[var(--brand-accent,#FFD84D)]">
+              Open project
+            </Link>
+            {deletingReleaseId === release.id && <p className="mt-3 text-xs text-slate-400">Deleting project...</p>}
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M6 6l1 16h10l1-16" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  )
+}
+
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+
+  return `${year}-${month}-${day}`
+}

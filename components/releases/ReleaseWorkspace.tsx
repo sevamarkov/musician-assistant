@@ -1,0 +1,6129 @@
+"use client"
+
+import {
+  Activity,
+  AudioLines,
+  Brain,
+  Brush,
+  CalendarDays,
+  Camera,
+  CircleCheck,
+  ClipboardList,
+  FileAudio,
+  Flag,
+  Headphones,
+  Heart,
+  Image as ImageIcon,
+  ListChecks,
+  Megaphone,
+  Music,
+  PenLine,
+  Rocket,
+  Search,
+  Share2,
+  Smile,
+  Sparkles,
+  Target,
+  Upload,
+  Users,
+  Video,
+} from "lucide-react"
+import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { RELEASE_AUDIO_BUCKET, formatReleaseDate } from "@/lib/releases"
+import { supabase } from "@/lib/supabase"
+import { ReleaseProject, ReleaseTask } from "@/types/release"
+import { Json, TrackAnalysis } from "@/types/track-analysis"
+
+type ReleaseWorkspaceProps = {
+  initialRelease: ReleaseProject
+  brandColors?: string[] | null
+}
+
+const FALLBACK_COLORS = ["#00F5FF", "#6C63FF", "#FFD84D"]
+const RELEASE_TASK_SELECT_COLUMNS = "id, release_id, user_id, title, description, task_type, status, due_date, completed_at, sort_order, task_code, milestone_number, milestone_name, priority, depends_on_task_code, content_pool_type, icon_name, user_input, ai_output, generation_attempt_log, created_at, updated_at"
+const TASK_ICON_CLASS = "h-4 w-4"
+const COMPLETED_TASK_ICON = <CircleCheck className={TASK_ICON_CLASS} aria-hidden="true" />
+const DEFAULT_TASK_ICON = <ClipboardList className={TASK_ICON_CLASS} aria-hidden="true" />
+const TASK_ICON_MAP: Record<string, ReactNode> = {
+  AudioLines: <AudioLines className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Brush: <Brush className={TASK_ICON_CLASS} aria-hidden="true" />,
+  CalendarDays: <CalendarDays className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Camera: <Camera className={TASK_ICON_CLASS} aria-hidden="true" />,
+  CircleCheck: COMPLETED_TASK_ICON,
+  ClipboardList: DEFAULT_TASK_ICON,
+  FileAudio: <FileAudio className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Flag: <Flag className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Image: <ImageIcon className={TASK_ICON_CLASS} aria-hidden="true" />,
+  ListChecks: <ListChecks className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Megaphone: <Megaphone className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Music: <Music className={TASK_ICON_CLASS} aria-hidden="true" />,
+  PenLine: <PenLine className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Rocket: <Rocket className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Share2: <Share2 className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Upload: <Upload className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Users: <Users className={TASK_ICON_CLASS} aria-hidden="true" />,
+  Video: <Video className={TASK_ICON_CLASS} aria-hidden="true" />,
+}
+const TRACK_STORY_TASK_CODE = "generate_track_story"
+const SONG_DESCRIPTION_TASK_CODE = "generate_song_description"
+const AUDIENCE_PROFILE_TASK_CODES = ["audience_profile", "create_audience_profile", "define_audience_profile", "generate_audience_profile"]
+const PLAYLIST_PITCHING_TASK_CODES = ["spotify_editorial_pitch", "playlist_pitching", "create_playlist_pitch", "generate_playlist_pitch", "pitch_to_spotify"]
+const ALBUM_ART_TASK_CODE = "create_album_art"
+const BANNERS_TASK_CODE = "create_banners"
+const SPOTIFY_CANVAS_TASK_CODES = ["create_spotify_canvas", "spotify_canvas", "create_canvas"]
+const RELEASE_ARTWORK_BUCKET = "release-artwork"
+const RELEASE_CANVAS_BUCKET = "release-canvas"
+const ALBUM_ART_CHIPS = [
+  "Must include artist/band name",
+  "Must include release title",
+  "Minimalist",
+  "Cinematic",
+  "Abstract",
+  "Photorealistic",
+  "Vintage",
+  "Dreamy",
+  "Dark & Moody",
+  "Bright & Colorful",
+  "Hand-Drawn",
+  "Retro Futuristic",
+  "Editorial / Magazine Style",
+  "Surreal",
+  "Nature-Inspired",
+  "Urban / Street Style",
+]
+const BANNER_CHIPS = [
+  "Must include artist/band name",
+  "Must include song title",
+  "Must include release date",
+  "Use album art as inspiration",
+  "Minimalist",
+  "Cinematic",
+  "Editorial / Magazine Style",
+  "Streaming Platform Header",
+  "Dark & Moody",
+  "Bright & Colorful",
+  "Dreamy",
+  "Urban / Street Style",
+  "Abstract",
+  "Photorealistic",
+  "Leave space for text",
+  "Text must be integrated in banner environment",
+  "include Spotify & other streaming platform logos",
+  "No text, visual only",
+]
+const SPOTIFY_CANVAS_PROMPT_GROUPS = [
+  {
+    label: "Motion",
+    chips: ["breathing atmosphere", "pulsing light", "drifting particles", "oscillating movement", "smooth loop", "subtle parallax"],
+  },
+  {
+    label: "Mood",
+    chips: ["dreamy", "emotional", "mysterious", "romantic", "dark", "uplifting", "soft"],
+  },
+  {
+    label: "Style",
+    chips: ["atmospheric", "layered depth", "neon glow", "film grain", "surreal", "minimal", "premium music visual"],
+  },
+]
+const SONG_DESCRIPTION_STYLE_OPTIONS = [
+  {
+    label: "more emotional",
+    instruction: "make it warmer, more heartfelt, and more emotionally engaging without becoming melodramatic.",
+  },
+  {
+    label: "less cheesy",
+    instruction: "make it more natural, grounded, and sincere; remove clichés and overhyped phrasing.",
+  },
+  {
+    label: "more professional",
+    instruction: "make it more polished, press-ready, and suitable for an EPK or streaming platform.",
+  },
+  {
+    label: "more casual",
+    instruction: "make it simpler, more conversational, and less formal.",
+  },
+]
+const SOLO_TRACK_STORY_PROMPTS = [
+  "The idea for this song came to me when",
+  "This song was inspired by",
+  "This song is dedicated to",
+  "The message of this song is",
+  "I want this song to remind people that",
+  "This song is special because",
+  "The process of creating this song was",
+  "The first emotion I wanted listeners to feel was",
+  "The moment that changed the direction of this song was",
+  "The sound of this track was shaped by",
+  "The lyric, melody, or section that means the most to me is",
+  "This song feels like a chapter of my life because",
+  "I hope people listen to this song when",
+  "The hardest part of finishing this song was",
+  "One thing most people would not know about this song is",
+]
+const BAND_TRACK_STORY_PROMPTS = [
+  "The idea for this song came to us when",
+  "This song was inspired by",
+  "This song is dedicated to",
+  "The message of this song is",
+  "We want this song to remind people that",
+  "This song is special because",
+  "The process of creating this song was",
+  "The first emotion we wanted listeners to feel was",
+  "The moment that changed the direction of this song was",
+  "The sound of this track was shaped by",
+  "The lyric, melody, or section that means the most to us is",
+  "This song feels like a chapter of our story because",
+  "We hope people listen to this song when",
+  "The hardest part of finishing this song was",
+  "One thing most people would not know about this song is",
+]
+
+type ArtistPerspective = "solo" | "band"
+
+type AlbumArtworkOption = {
+  storagePath: string
+  signedUrl: string
+}
+
+type AlbumArtworkGenerationResult = {
+  options: AlbumArtworkOption[]
+  attemptsRemaining: number | null
+}
+
+type BannerOption = {
+  storagePath: string
+  signedUrl: string
+}
+
+type BannerGenerationResult = {
+  options: BannerOption[]
+  attemptsRemaining: number | null
+}
+
+type SpotifyCanvasSourceType = "album_art" | "artist_photo" | "release_banner" | "text_prompt"
+
+type SpotifyCanvasSelectedAsset = {
+  type: Exclude<SpotifyCanvasSourceType, "text_prompt"> | "none"
+  id: string | null
+  url: string | null
+  storagePath: string | null
+}
+
+type SpotifyCanvasSourceAsset = SpotifyCanvasSelectedAsset & {
+  label: string
+}
+
+type SpotifyCanvasSourceCard = SpotifyCanvasSelectedAsset & {
+  sourceType: SpotifyCanvasSourceType
+  label: string
+}
+
+type SpotifyCanvasMotionIdea = {
+  id: "breathing" | "pulsing" | "drifting" | "subtle" | "cinematic" | "dynamic"
+  title: string
+  loopStyle: "Breathing" | "Pulsing" | "Drifting" | "Oscillating" | "Parallax"
+  motionIdea: string
+}
+
+type SpotifyCanvasCropPlan = {
+  focusX: number
+  focusY: number
+  reason: string
+  preserve: string[]
+}
+
+type SpotifyCanvasImageDimensions = {
+  width: number
+  height: number
+}
+
+type SpotifyCanvasGeneratedItem = {
+  taskId: string
+  storagePath: string | null
+  sourcePreparedPath: string | null
+  previewUrl: string | null
+  sourceType: SpotifyCanvasSourceType
+  selectedAsset: SpotifyCanvasSelectedAsset
+  motionDirection: string
+  createdAt: string
+}
+
+type SpotifyCanvasCurrentGeneration = {
+  taskId: string
+  status: string | null
+  startedAt: string
+  lastCheckedAt: string | null
+  lastStatusChangeAt: string | null
+  rawStatus: unknown
+  sourceType: SpotifyCanvasSourceType
+  selectedAsset: SpotifyCanvasSelectedAsset
+  motionDirection: string
+  sourcePreparedPath: string | null
+  originalImageDimensions: SpotifyCanvasImageDimensions | null
+  preparedSourceDimensions: SpotifyCanvasImageDimensions | null
+}
+
+type SpotifyCanvasState = {
+  activeScreen: "guide" | "ai"
+  manualConfirmed: boolean
+  sourceType: SpotifyCanvasSourceType
+  selectedAsset: SpotifyCanvasSelectedAsset
+  generatedMotionIdeas: SpotifyCanvasMotionIdea[]
+  selectedMotionIdeaId: string | null
+  motionDirection: string
+  canvasCropPlan: SpotifyCanvasCropPlan | null
+  selectedGeneratedCanvasTaskId: string | null
+  generatedCanvasItems: SpotifyCanvasGeneratedItem[]
+  currentGeneration: SpotifyCanvasCurrentGeneration | null
+}
+
+type SpotifyCanvasPersistedState = Partial<SpotifyCanvasState> & {
+  generatedConcepts?: unknown
+  selectedConceptId?: unknown
+  animationDirection?: unknown
+  generatedPromptOptions?: unknown
+  selectedPromptOptionId?: unknown
+  promptText?: unknown
+}
+
+type AudienceProfile = {
+  audience_summary: string
+  age_range: string
+  listener_personality: string[]
+  listener_interests: string[]
+  listener_values: string[]
+  listener_emotions: string[]
+  listening_situations: string[]
+  activities: string[]
+  similar_artists: string[]
+  playlist_categories: string[]
+  playlist_keywords: string[]
+  social_content_angles: string[]
+}
+
+type SpotifyEditorialPitch = {
+  hometown: string
+  currently_based: string
+  genres: string[]
+  music_cultures: string[]
+  moods: string[]
+  song_styles: string[]
+  pitch_text: string
+}
+
+type PlaylistMatch = {
+  name: string | null
+  description: string | null
+  url: string | null
+  curatorName: string | null
+  followerCount: number | null
+  matchingScore: number | null
+}
+
+type TrackAnalysisEditableValues = {
+  bpm: number | null
+  musical_key: string | null
+  energy_level: string | null
+  genre_tags: string[] | null
+  subgenre_tags: string[] | null
+  mood_tags: string[] | null
+  mood_advanced_tags: string[] | null
+  voice_presence_profile: string | null
+  predominant_voice_gender: string | null
+  character_tags: string[] | null
+  movement_tags: string[] | null
+  musical_era_tag: string | null
+  transformer_caption: string | null
+}
+
+export default function ReleaseWorkspace({ initialRelease, brandColors }: ReleaseWorkspaceProps) {
+  const colors = brandColors?.length ? brandColors : FALLBACK_COLORS
+  const [release, setRelease] = useState(initialRelease)
+  const [datePickerOpen, setDatePickerOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [errorMessage, setErrorMessage] = useState("")
+  const [successMessage, setSuccessMessage] = useState("")
+  const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const [audioError, setAudioError] = useState("")
+  const [audioPlaying, setAudioPlaying] = useState(false)
+  const [bannerProgress, setBannerProgress] = useState(0)
+  const [tasks, setTasks] = useState<ReleaseTask[]>([])
+  const [tasksLoading, setTasksLoading] = useState(true)
+  const [tasksError, setTasksError] = useState("")
+  const [taskMessage, setTaskMessage] = useState("")
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null)
+  const [analysisModalOpen, setAnalysisModalOpen] = useState(false)
+  const [trackAnalysis, setTrackAnalysis] = useState<TrackAnalysis | null>(null)
+  const [trackAnalysisLoading, setTrackAnalysisLoading] = useState(false)
+  const [trackAnalysisError, setTrackAnalysisError] = useState("")
+  const [trackAnalysisSaving, setTrackAnalysisSaving] = useState(false)
+  const [trackAnalysisMessage, setTrackAnalysisMessage] = useState("")
+  const [reviewAnalysisTask, setReviewAnalysisTask] = useState<ReleaseTask | null>(null)
+  const [artistPerspective, setArtistPerspective] = useState<ArtistPerspective>("solo")
+  const [artistPhotoUrl, setArtistPhotoUrl] = useState<string | null>(null)
+  const [trackStoryModalOpen, setTrackStoryModalOpen] = useState(false)
+  const [trackStoryTask, setTrackStoryTask] = useState<ReleaseTask | null>(null)
+  const [trackStorySaving, setTrackStorySaving] = useState(false)
+  const [trackStoryRefining, setTrackStoryRefining] = useState(false)
+  const [trackStoryError, setTrackStoryError] = useState("")
+  const [trackStoryMessage, setTrackStoryMessage] = useState("")
+  const [songDescriptionModalOpen, setSongDescriptionModalOpen] = useState(false)
+  const [songDescriptionTask, setSongDescriptionTask] = useState<ReleaseTask | null>(null)
+  const [songDescriptionSaving, setSongDescriptionSaving] = useState(false)
+  const [songDescriptionGenerating, setSongDescriptionGenerating] = useState(false)
+  const [songDescriptionError, setSongDescriptionError] = useState("")
+  const [songDescriptionMessage, setSongDescriptionMessage] = useState("")
+  const [audienceProfileModalOpen, setAudienceProfileModalOpen] = useState(false)
+  const [audienceProfileTask, setAudienceProfileTask] = useState<ReleaseTask | null>(null)
+  const [audienceProfileSaving, setAudienceProfileSaving] = useState(false)
+  const [audienceProfileGenerating, setAudienceProfileGenerating] = useState(false)
+  const [audienceProfileError, setAudienceProfileError] = useState("")
+  const [audienceProfileMessage, setAudienceProfileMessage] = useState("")
+  const [playlistPitchingModalOpen, setPlaylistPitchingModalOpen] = useState(false)
+  const [playlistPitchingTask, setPlaylistPitchingTask] = useState<ReleaseTask | null>(null)
+  const [playlistPitchingSaving, setPlaylistPitchingSaving] = useState(false)
+  const [playlistPitchingGenerating, setPlaylistPitchingGenerating] = useState(false)
+  const [playlistPitchingError, setPlaylistPitchingError] = useState("")
+  const [playlistPitchingMessage, setPlaylistPitchingMessage] = useState("")
+  const [albumArtModalOpen, setAlbumArtModalOpen] = useState(false)
+  const [albumArtTask, setAlbumArtTask] = useState<ReleaseTask | null>(null)
+  const [albumArtSaving, setAlbumArtSaving] = useState(false)
+  const [albumArtGenerating, setAlbumArtGenerating] = useState(false)
+  const [albumArtError, setAlbumArtError] = useState("")
+  const [albumArtMessage, setAlbumArtMessage] = useState("")
+  const [releaseArtworkUrl, setReleaseArtworkUrl] = useState<string | null>(null)
+  const [bannersModalOpen, setBannersModalOpen] = useState(false)
+  const [bannersTask, setBannersTask] = useState<ReleaseTask | null>(null)
+  const [bannersSaving, setBannersSaving] = useState(false)
+  const [bannersGenerating, setBannersGenerating] = useState(false)
+  const [bannersError, setBannersError] = useState("")
+  const [bannersMessage, setBannersMessage] = useState("")
+  const [spotifyCanvasModalOpen, setSpotifyCanvasModalOpen] = useState(false)
+  const [spotifyCanvasTask, setSpotifyCanvasTask] = useState<ReleaseTask | null>(null)
+  const [spotifyCanvasSaving, setSpotifyCanvasSaving] = useState(false)
+  const [spotifyCanvasError, setSpotifyCanvasError] = useState("")
+  const [spotifyCanvasMessage, setSpotifyCanvasMessage] = useState("")
+  const [releaseBannerUrl, setReleaseBannerUrl] = useState<string | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const themeStyle = {
+    "--release-primary": colors[0] ?? FALLBACK_COLORS[0],
+    "--release-secondary": colors[1] ?? FALLBACK_COLORS[1],
+    "--release-accent": colors[2] ?? FALLBACK_COLORS[2],
+  } as CSSProperties & Record<string, string>
+
+  useEffect(() => {
+    let active = true
+
+    const loadSignedAudioUrl = async () => {
+      if (!release.audio_storage_path) return
+
+      const { data, error } = await supabase.storage
+        .from(RELEASE_AUDIO_BUCKET)
+        .createSignedUrl(release.audio_storage_path, 60 * 60)
+
+      if (!active) return
+
+      if (error) {
+        setAudioError(`Could not load private audio preview: ${error.message}`)
+        return
+      }
+
+      setAudioUrl(data.signedUrl)
+    }
+
+    loadSignedAudioUrl()
+
+    return () => {
+      active = false
+    }
+  }, [release.audio_storage_path])
+
+  useEffect(() => {
+    let frame = 0
+
+    const updateProgress = () => {
+      frame = 0
+      setBannerProgress(Math.min(window.scrollY / 280, 1))
+    }
+
+    const handleScroll = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(updateProgress)
+    }
+
+    updateProgress()
+    window.addEventListener("scroll", handleScroll, { passive: true })
+
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      window.removeEventListener("scroll", handleScroll)
+    }
+  }, [])
+
+  const loadReleaseTasks = async () => {
+    setTasksLoading(true)
+    setTasksError("")
+
+    const { data: userData, error: userError } = await supabase.auth.getUser()
+
+    if (userError || !userData.user) {
+      setTasksError("Sign in to load release tasks.")
+      setTasksLoading(false)
+      return
+    }
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .eq("user_id", userData.user.id)
+      .eq("release_id", release.id)
+      .order("milestone_number", { ascending: true, nullsFirst: false })
+      .order("due_date", { ascending: true })
+      .order("sort_order", { ascending: true })
+
+    setTasksLoading(false)
+
+    if (error) {
+      setTasksError(`Could not load timeline tasks: ${error.message}`)
+      return
+    }
+
+    setTasks((data ?? []) as unknown as ReleaseTask[])
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadReleaseTasks()
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [release.id])
+
+  useEffect(() => {
+    let active = true
+    const artworkTask = tasks.find((task) => task.task_code === ALBUM_ART_TASK_CODE)
+    const artworkPath = artworkTask?.ai_output?.trim()
+
+    if (!artworkPath) {
+      const timer = window.setTimeout(() => {
+        setReleaseArtworkUrl(null)
+      }, 0)
+      return () => {
+        window.clearTimeout(timer)
+        active = false
+      }
+    }
+
+    supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .createSignedUrl(artworkPath, 60 * 60)
+      .then(({ data, error }) => {
+        if (!active) return
+
+        if (error) {
+          console.error("Could not load release artwork:", error)
+          setReleaseArtworkUrl(null)
+          return
+        }
+
+        setReleaseArtworkUrl(data.signedUrl)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [tasks])
+
+  useEffect(() => {
+    let active = true
+    const bannerTask = tasks.find((task) => task.task_code === BANNERS_TASK_CODE)
+    const bannerPath = bannerTask?.ai_output?.trim()
+
+    if (!bannerPath) {
+      const timer = window.setTimeout(() => {
+        setReleaseBannerUrl(null)
+      }, 0)
+      return () => {
+        window.clearTimeout(timer)
+        active = false
+      }
+    }
+
+    supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .createSignedUrl(bannerPath, 60 * 60)
+      .then(({ data, error }) => {
+        if (!active) return
+
+        if (error) {
+          console.error("Could not load release banner:", error)
+          setReleaseBannerUrl(null)
+          return
+        }
+
+        setReleaseBannerUrl(data.signedUrl)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [tasks])
+
+  useEffect(() => {
+    let active = true
+
+    const loadArtistDetails = async () => {
+      if (!release.artist_id) {
+        setArtistPerspective("solo")
+        setArtistPhotoUrl(null)
+        return
+      }
+
+      const { data, error } = await supabase
+        .from("artists")
+        .select("artist_type, avatar_url")
+        .eq("id", release.artist_id)
+        .eq("user_id", release.user_id)
+        .maybeSingle()
+
+      if (!active) return
+
+      if (error) {
+        console.error("Could not load artist details:", error)
+        setArtistPerspective("solo")
+        setArtistPhotoUrl(null)
+        return
+      }
+
+      const artistType = typeof data?.artist_type === "string" ? data.artist_type.toLowerCase() : ""
+      setArtistPerspective(artistType.includes("band") ? "band" : "solo")
+      setArtistPhotoUrl(typeof data?.avatar_url === "string" ? data.avatar_url : null)
+    }
+
+    loadArtistDetails()
+
+    return () => {
+      active = false
+    }
+  }, [release.artist_id, release.user_id])
+
+  const loadTrackAnalysis = async () => {
+    setTrackAnalysisLoading(true)
+    setTrackAnalysisError("")
+
+    const { data: userData, error: userError } = await supabase.auth.getUser()
+
+    if (userError || !userData.user) {
+      setTrackAnalysisError("Sign in to load song analysis.")
+      setTrackAnalysisLoading(false)
+      return null
+    }
+
+    if (userData.user.id !== release.user_id) {
+      setTrackAnalysisError("This release does not belong to the current user.")
+      setTrackAnalysisLoading(false)
+      return null
+    }
+
+    const { data, error } = await supabase
+      .from("track_analysis")
+      .select("*")
+      .eq("release_id", release.id)
+      .maybeSingle()
+
+    setTrackAnalysisLoading(false)
+
+    if (error) {
+      setTrackAnalysisError(`Could not load song analysis: ${error.message}`)
+      return null
+    }
+
+    const nextAnalysis = (data as TrackAnalysis | null) ?? null
+    setTrackAnalysis(nextAnalysis)
+    return nextAnalysis
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadTrackAnalysis()
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [release.id])
+
+  const saveReleaseDate = async (nextDate: string) => {
+    setSaving(true)
+    setErrorMessage("")
+    setSuccessMessage("")
+
+    const { data, error } = await supabase
+      .from("releases")
+      .update({
+        release_date: nextDate || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", release.id)
+      .eq("user_id", release.user_id)
+      .select("*")
+      .single()
+
+    setSaving(false)
+
+    if (error || !data) {
+      setErrorMessage(`Could not save release date: ${error?.message ?? "No release returned."}`)
+      return
+    }
+
+    setRelease(data as ReleaseProject)
+    setSuccessMessage("Release date saved.")
+    setDatePickerOpen(false)
+
+    if (nextDate) {
+      const generationResponse = await fetch("/api/releases/generate-tasks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          releaseId: release.id,
+        }),
+      })
+      const generationResult = await generationResponse.json().catch(() => null)
+
+      if (!generationResponse.ok || !generationResult?.success) {
+        setTaskMessage(generationResult?.error ?? generationResult?.message ?? "Release date saved, but tasks could not be generated.")
+        return
+      }
+
+      setTaskMessage(generationResult.message ?? "Release timeline generated.")
+      await loadReleaseTasks()
+    }
+  }
+
+  const toggleAudioPlayback = async () => {
+    if (!audioRef.current || !audioUrl) return
+
+    if (audioPlaying) {
+      audioRef.current.pause()
+      setAudioPlaying(false)
+      return
+    }
+
+    try {
+      await audioRef.current.play()
+      setAudioPlaying(true)
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : "Could not play audio preview.")
+    }
+  }
+
+  const handleTaskToggle = async (task: ReleaseTask) => {
+    if (isSpotifyCanvasTask(task)) {
+      setSpotifyCanvasTask(task)
+      setSpotifyCanvasError("")
+      setSpotifyCanvasMessage("")
+      setSpotifyCanvasModalOpen(true)
+      return
+    }
+
+    if (isBannersTask(task)) {
+      setBannersTask(task)
+      setBannersError("")
+      setBannersMessage("")
+      setBannersModalOpen(true)
+      return
+    }
+
+    if (isAlbumArtTask(task)) {
+      setAlbumArtTask(task)
+      setAlbumArtError("")
+      setAlbumArtMessage("")
+      setAlbumArtModalOpen(true)
+      return
+    }
+
+    if (isSongDescriptionTask(task)) {
+      setSongDescriptionTask(task)
+      setSongDescriptionError("")
+      setSongDescriptionMessage("")
+      setSongDescriptionModalOpen(true)
+      return
+    }
+
+    if (isAudienceProfileTask(task)) {
+      await openAudienceProfileTask(task)
+      return
+    }
+
+    if (isPlaylistPitchingTask(task)) {
+      await openPlaylistPitchingTask(task)
+      return
+    }
+
+    if (isTrackStoryTask(task)) {
+      setTrackStoryTask(task)
+      setTrackStoryError("")
+      setTrackStoryMessage("")
+      setTrackStoryModalOpen(true)
+      return
+    }
+
+    if (isReviewSongAnalysisTask(task)) {
+      setReviewAnalysisTask(task)
+      setAnalysisModalOpen(true)
+      setTrackAnalysisMessage(trackAnalysis ? "" : "Song analysis has not been retrieved yet.")
+
+      if (!trackAnalysis && !trackAnalysisLoading) {
+        const loadedAnalysis = await loadTrackAnalysis()
+        setTrackAnalysisMessage(loadedAnalysis ? "" : "Song analysis has not been retrieved yet.")
+      }
+
+      return
+    }
+
+    if (task.task_type === "automatic") return
+    if (task.task_type === "triggered") {
+      setTaskMessage(task.status === "completed" ? "This task is already done." : "This task will run from its own action.")
+      return
+    }
+
+    setTaskMessage("")
+    setUpdatingTaskId(task.id)
+
+    const nextCompleted = task.status !== "completed"
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        status: nextCompleted ? "completed" : "pending",
+        completed_at: nextCompleted ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", task.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setUpdatingTaskId(null)
+
+    if (error || !data) {
+      setTaskMessage(`Could not update task: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    setTasks((currentTasks) => currentTasks.map((currentTask) => (
+      currentTask.id === task.id ? (data as unknown as ReleaseTask) : currentTask
+    )))
+  }
+
+  const openAudienceProfileTask = async (task: ReleaseTask) => {
+    setAudienceProfileTask(task)
+    setAudienceProfileError("")
+    setAudienceProfileMessage("")
+
+    if (task.ai_output?.trim()) {
+      setAudienceProfileModalOpen(true)
+      return
+    }
+
+    setAudienceProfileGenerating(true)
+    setUpdatingTaskId(task.id)
+    setTaskMessage("Generating audience profile...")
+
+    const response = await fetch("/api/releases/audience-profile", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: task.id,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setAudienceProfileGenerating(false)
+    setUpdatingTaskId(null)
+
+    if (!response.ok || !result?.success || !result.task) {
+      setTaskMessage("")
+      setAudienceProfileError(result?.error ?? "Could not generate audience profile.")
+      setAudienceProfileModalOpen(true)
+      return
+    }
+
+    const updatedTask = result.task as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((currentTask) => (
+      currentTask.id === updatedTask.id ? updatedTask : currentTask
+    )))
+    setAudienceProfileTask(updatedTask)
+    setTaskMessage("")
+    setAudienceProfileMessage("Audience profile generated.")
+    setAudienceProfileModalOpen(true)
+  }
+
+  const openPlaylistPitchingTask = async (task: ReleaseTask) => {
+    setPlaylistPitchingTask(task)
+    setPlaylistPitchingError("")
+    setPlaylistPitchingMessage("")
+
+    if (task.ai_output?.trim()) {
+      setPlaylistPitchingModalOpen(true)
+      return
+    }
+
+    setPlaylistPitchingGenerating(true)
+    setUpdatingTaskId(task.id)
+    setTaskMessage("Generating Spotify editorial pitch...")
+
+    const response = await fetch("/api/releases/spotify-editorial-pitch", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: task.id,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setPlaylistPitchingGenerating(false)
+    setUpdatingTaskId(null)
+
+    if (!response.ok || !result?.success || !result.task) {
+      setTaskMessage("")
+      setPlaylistPitchingError(result?.error ?? "Could not generate Spotify editorial pitch.")
+      setPlaylistPitchingModalOpen(true)
+      return
+    }
+
+    const updatedTask = result.task as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((currentTask) => (
+      currentTask.id === updatedTask.id ? updatedTask : currentTask
+    )))
+    setPlaylistPitchingTask(updatedTask)
+    setTaskMessage("")
+    setPlaylistPitchingMessage("Spotify editorial pitch generated.")
+    setPlaylistPitchingModalOpen(true)
+  }
+
+  const saveTrackAnalysisEdits = async (updates: TrackAnalysisEditableValues) => {
+    setTrackAnalysisSaving(true)
+    setTrackAnalysisError("")
+    setTrackAnalysisMessage("")
+
+    const { data: userData, error: userError } = await supabase.auth.getUser()
+
+    if (userError || !userData.user) {
+      setTrackAnalysisSaving(false)
+      setTrackAnalysisError("Sign in to save song analysis.")
+      return
+    }
+
+    if (userData.user.id !== release.user_id) {
+      setTrackAnalysisSaving(false)
+      setTrackAnalysisError("This release does not belong to the current user.")
+      return
+    }
+
+    const { data, error } = await supabase
+      .from("track_analysis")
+      .upsert(
+        {
+          release_id: release.id,
+          bpm: updates.bpm,
+          musical_key: updates.musical_key,
+          energy_level: updates.energy_level,
+          genre_tags: updates.genre_tags,
+          subgenre_tags: updates.subgenre_tags,
+          mood_tags: updates.mood_tags,
+          mood_advanced_tags: updates.mood_advanced_tags,
+          voice_presence_profile: updates.voice_presence_profile,
+          predominant_voice_gender: updates.predominant_voice_gender,
+          character_tags: updates.character_tags,
+          movement_tags: updates.movement_tags,
+          musical_era_tag: updates.musical_era_tag,
+          transformer_caption: updates.transformer_caption,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "release_id" }
+      )
+      .select("*")
+      .single()
+
+    setTrackAnalysisSaving(false)
+
+    if (error || !data) {
+      setTrackAnalysisError(`Could not save song analysis: ${error?.message ?? "No analysis returned."}`)
+      return
+    }
+
+    setTrackAnalysis(data as TrackAnalysis)
+    setTrackAnalysisMessage("Song analysis saved.")
+  }
+
+  const completeReviewAnalysisTask = async () => {
+    if (!reviewAnalysisTask) return
+
+    setTrackAnalysisSaving(true)
+    setTrackAnalysisError("")
+    setTrackAnalysisMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", reviewAnalysisTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setTrackAnalysisSaving(false)
+
+    if (error || !data) {
+      setTrackAnalysisError(`Could not complete review task: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setReviewAnalysisTask(completedTask)
+    setTrackAnalysisMessage("Review completed.")
+    setAnalysisModalOpen(false)
+  }
+
+  const refineTrackStory = async (rawText: string): Promise<string | null> => {
+    if (!trackStoryTask) return null
+
+    setTrackStoryRefining(true)
+    setTrackStoryError("")
+    setTrackStoryMessage("")
+
+    const response = await fetch("/api/releases/track-story/refine", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: trackStoryTask.id,
+        rawText,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setTrackStoryRefining(false)
+
+    if (!response.ok || !result?.success || typeof result.refinedStory !== "string") {
+      setTrackStoryError(result?.error ?? "Could not refine track story.")
+      return null
+    }
+
+    setTrackStoryMessage("Track story refined.")
+    return result.refinedStory
+  }
+
+  const saveTrackStory = async (userInput: string, aiOutput: string): Promise<ReleaseTask | null> => {
+    if (!trackStoryTask) return null
+
+    setTrackStorySaving(true)
+    setTrackStoryError("")
+    setTrackStoryMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: userInput.trim() || null,
+        ai_output: aiOutput.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", trackStoryTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setTrackStorySaving(false)
+
+    if (error || !data) {
+      setTrackStoryError(`Could not save track story: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setTrackStoryTask(updatedTask)
+    setTrackStoryMessage("Track story saved.")
+    return updatedTask
+  }
+
+  const completeTrackStory = async (userInput: string, aiOutput: string) => {
+    if (!trackStoryTask) return
+
+    setTrackStorySaving(true)
+    setTrackStoryError("")
+    setTrackStoryMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: userInput.trim() || null,
+        ai_output: aiOutput.trim() || null,
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", trackStoryTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setTrackStorySaving(false)
+
+    if (error || !data) {
+      setTrackStoryError(`Could not complete track story: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setTrackStoryTask(completedTask)
+    setTrackStoryMessage("Track story completed.")
+    setTrackStoryModalOpen(false)
+    setTrackStoryTask(null)
+  }
+
+  const generateSongDescription = async (currentText = "", styleInstruction = ""): Promise<string | null> => {
+    if (!songDescriptionTask) return null
+
+    setSongDescriptionGenerating(true)
+    setSongDescriptionError("")
+    setSongDescriptionMessage("")
+
+    const response = await fetch("/api/releases/song-description", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: songDescriptionTask.id,
+        currentText,
+        styleInstruction,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setSongDescriptionGenerating(false)
+
+    if (!response.ok || !result?.success || typeof result.description !== "string") {
+      setSongDescriptionError(result?.error ?? "Could not generate song description.")
+      return null
+    }
+
+    setSongDescriptionMessage(styleInstruction ? "Description updated." : "Description generated.")
+    return result.description
+  }
+
+  const saveSongDescription = async (description: string): Promise<ReleaseTask | null> => {
+    if (!songDescriptionTask) return null
+
+    setSongDescriptionSaving(true)
+    setSongDescriptionError("")
+    setSongDescriptionMessage("")
+
+    const finalDescription = description.trim()
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: finalDescription || null,
+        ai_output: finalDescription || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", songDescriptionTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSongDescriptionSaving(false)
+
+    if (error || !data) {
+      setSongDescriptionError(`Could not save song description: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setSongDescriptionTask(updatedTask)
+    setSongDescriptionMessage("Song description saved.")
+    return updatedTask
+  }
+
+  const completeSongDescription = async (description: string) => {
+    if (!songDescriptionTask) return
+
+    setSongDescriptionSaving(true)
+    setSongDescriptionError("")
+    setSongDescriptionMessage("")
+
+    const finalDescription = description.trim()
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: finalDescription || null,
+        ai_output: finalDescription || null,
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", songDescriptionTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSongDescriptionSaving(false)
+
+    if (error || !data) {
+      setSongDescriptionError(`Could not complete song description: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setSongDescriptionTask(completedTask)
+    setSongDescriptionMessage("Song description completed.")
+    setSongDescriptionModalOpen(false)
+    setSongDescriptionTask(null)
+  }
+
+  const saveAudienceProfile = async (profile: AudienceProfile): Promise<ReleaseTask | null> => {
+    if (!audienceProfileTask) return null
+
+    setAudienceProfileSaving(true)
+    setAudienceProfileError("")
+    setAudienceProfileMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(profile),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", audienceProfileTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setAudienceProfileSaving(false)
+
+    if (error || !data) {
+      setAudienceProfileError(`Could not save audience profile: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setAudienceProfileTask(updatedTask)
+    setAudienceProfileMessage("Audience profile saved.")
+    return updatedTask
+  }
+
+  const completeAudienceProfile = async (profile: AudienceProfile) => {
+    if (!audienceProfileTask) return
+
+    setAudienceProfileSaving(true)
+    setAudienceProfileError("")
+    setAudienceProfileMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(profile),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", audienceProfileTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setAudienceProfileSaving(false)
+
+    if (error || !data) {
+      setAudienceProfileError(`Could not complete audience profile: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setAudienceProfileTask(completedTask)
+    setAudienceProfileMessage("Audience profile completed.")
+    setAudienceProfileModalOpen(false)
+    setAudienceProfileTask(null)
+  }
+
+  const saveSpotifyEditorialPitch = async (pitch: SpotifyEditorialPitch): Promise<ReleaseTask | null> => {
+    if (!playlistPitchingTask) return null
+
+    setPlaylistPitchingSaving(true)
+    setPlaylistPitchingError("")
+    setPlaylistPitchingMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(pitch),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", playlistPitchingTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setPlaylistPitchingSaving(false)
+
+    if (error || !data) {
+      setPlaylistPitchingError(`Could not save playlist pitching task: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setPlaylistPitchingTask(updatedTask)
+    setPlaylistPitchingMessage("Playlist pitching task saved.")
+    return updatedTask
+  }
+
+  const completeSpotifyEditorialPitch = async (pitch: SpotifyEditorialPitch) => {
+    if (!playlistPitchingTask) return
+
+    setPlaylistPitchingSaving(true)
+    setPlaylistPitchingError("")
+    setPlaylistPitchingMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(pitch),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", playlistPitchingTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setPlaylistPitchingSaving(false)
+
+    if (error || !data) {
+      setPlaylistPitchingError(`Could not complete playlist pitching task: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setPlaylistPitchingTask(completedTask)
+    setPlaylistPitchingMessage("Playlist pitching task completed.")
+    setPlaylistPitchingModalOpen(false)
+    setPlaylistPitchingTask(null)
+  }
+
+  const loadArtworkSignedUrl = async (storagePath: string): Promise<string | null> => {
+    const { data, error } = await supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .createSignedUrl(storagePath, 60 * 60)
+
+    if (error) {
+      setAlbumArtError(`Could not load artwork preview: ${error.message}`)
+      return null
+    }
+
+    return data.signedUrl
+  }
+
+  const uploadAlbumArtwork = async (file: File, promptText: string): Promise<AlbumArtworkOption | null> => {
+    if (!albumArtTask) return null
+
+    setAlbumArtSaving(true)
+    setAlbumArtError("")
+    setAlbumArtMessage("")
+
+    const allowedTypes = ["image/png", "image/jpeg", "image/webp"]
+
+    if (!allowedTypes.includes(file.type)) {
+      setAlbumArtSaving(false)
+      setAlbumArtError("Upload a PNG, JPEG, or WebP image.")
+      return null
+    }
+
+    const finalStoragePath = `${release.user_id}/${release.id}/artwork/final.webp`
+    const { error: uploadError } = await supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .upload(finalStoragePath, file, {
+        contentType: file.type,
+        upsert: true,
+      })
+
+    if (uploadError) {
+      setAlbumArtSaving(false)
+      setAlbumArtError(`Could not upload artwork: ${uploadError.message}`)
+      return null
+    }
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: promptText.trim() || null,
+        ai_output: finalStoragePath,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", albumArtTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setAlbumArtSaving(false)
+
+    if (error || !data) {
+      setAlbumArtError(`Could not save uploaded artwork: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    const signedUrl = await loadArtworkSignedUrl(finalStoragePath)
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setAlbumArtTask(updatedTask)
+    setAlbumArtMessage("Artwork uploaded.")
+    return signedUrl ? { storagePath: finalStoragePath, signedUrl } : null
+  }
+
+  const generateAlbumArtwork = async (promptText: string, selectedChips: string[]): Promise<AlbumArtworkGenerationResult> => {
+    if (!albumArtTask) return { options: [], attemptsRemaining: null }
+
+    setAlbumArtGenerating(true)
+    setAlbumArtError("")
+    setAlbumArtMessage("")
+
+    const response = await fetch("/api/releases/album-art/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: albumArtTask.id,
+        promptText,
+        selectedChips,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setAlbumArtGenerating(false)
+
+    if (!response.ok || !result?.success || !Array.isArray(result.options)) {
+      setAlbumArtError(result?.error ?? "Could not generate album art.")
+      return {
+        options: [],
+        attemptsRemaining: typeof result?.attemptsRemaining === "number" ? result.attemptsRemaining : null,
+      }
+    }
+
+    setAlbumArtMessage(`Generated ${result.options.length} artwork option${result.options.length === 1 ? "" : "s"}.`)
+    return {
+      options: result.options as AlbumArtworkOption[],
+      attemptsRemaining: typeof result.attemptsRemaining === "number" ? result.attemptsRemaining : null,
+    }
+  }
+
+  const completeAlbumArtwork = async (promptText: string, selectedStoragePath: string, tempStoragePaths: string[]) => {
+    if (!albumArtTask) return
+
+    setAlbumArtSaving(true)
+    setAlbumArtError("")
+    setAlbumArtMessage("")
+
+    const response = await fetch("/api/releases/album-art/complete", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: albumArtTask.id,
+        promptText,
+        selectedStoragePath,
+        tempStoragePaths,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setAlbumArtSaving(false)
+
+    if (!response.ok || !result?.success || !result.task) {
+      setAlbumArtError(result?.error ?? "Could not complete album art task.")
+      return
+    }
+
+    const completedTask = result.task as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setAlbumArtTask(completedTask)
+    setAlbumArtMessage("Album art completed.")
+    setAlbumArtModalOpen(false)
+    setAlbumArtTask(null)
+  }
+
+  const cleanupAlbumArtworkOptions = async (tempStoragePaths: string[]) => {
+    if (tempStoragePaths.length === 0) return
+
+    await fetch("/api/releases/album-art/cleanup", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        tempStoragePaths,
+      }),
+    }).catch(() => null)
+  }
+
+  const loadBannerSignedUrl = async (storagePath: string): Promise<string | null> => {
+    const { data, error } = await supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .createSignedUrl(storagePath, 60 * 60)
+
+    if (error) {
+      setBannersError(`Could not load banner preview: ${error.message}`)
+      return null
+    }
+
+    return data.signedUrl
+  }
+
+  const uploadBanner = async (file: File, promptText: string): Promise<BannerOption | null> => {
+    if (!bannersTask) return null
+
+    setBannersSaving(true)
+    setBannersError("")
+    setBannersMessage("")
+
+    const allowedTypes = ["image/png", "image/jpeg", "image/webp"]
+
+    if (!allowedTypes.includes(file.type)) {
+      setBannersSaving(false)
+      setBannersError("Upload a PNG, JPEG, or WebP image.")
+      return null
+    }
+
+    const finalStoragePath = `${release.user_id}/${release.id}/banners/final.webp`
+    const { error: uploadError } = await supabase.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .upload(finalStoragePath, file, {
+        contentType: file.type,
+        upsert: true,
+      })
+
+    if (uploadError) {
+      setBannersSaving(false)
+      setBannersError(`Could not upload banner: ${uploadError.message}`)
+      return null
+    }
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: promptText.trim() || null,
+        ai_output: finalStoragePath,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bannersTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setBannersSaving(false)
+
+    if (error || !data) {
+      setBannersError(`Could not save uploaded banner: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    const signedUrl = await loadBannerSignedUrl(finalStoragePath)
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setBannersTask(updatedTask)
+    setBannersMessage("Banner uploaded.")
+    return signedUrl ? { storagePath: finalStoragePath, signedUrl } : null
+  }
+
+  const generateBanners = async (promptText: string, selectedChips: string[]): Promise<BannerGenerationResult> => {
+    if (!bannersTask) return { options: [], attemptsRemaining: null }
+
+    setBannersGenerating(true)
+    setBannersError("")
+    setBannersMessage("")
+
+    const response = await fetch("/api/releases/banners/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: bannersTask.id,
+        promptText,
+        selectedChips,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setBannersGenerating(false)
+
+    if (!response.ok || !result?.success || !Array.isArray(result.options)) {
+      setBannersError(result?.error ?? "Could not generate banners.")
+      return {
+        options: [],
+        attemptsRemaining: typeof result?.attemptsRemaining === "number" ? result.attemptsRemaining : null,
+      }
+    }
+
+    setBannersMessage(`Generated ${result.options.length} banner option${result.options.length === 1 ? "" : "s"}.`)
+    return {
+      options: result.options as BannerOption[],
+      attemptsRemaining: typeof result.attemptsRemaining === "number" ? result.attemptsRemaining : null,
+    }
+  }
+
+  const completeBanner = async (promptText: string, selectedStoragePath: string, tempStoragePaths: string[]) => {
+    if (!bannersTask) return
+
+    setBannersSaving(true)
+    setBannersError("")
+    setBannersMessage("")
+
+    const response = await fetch("/api/releases/banners/complete", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: bannersTask.id,
+        promptText,
+        selectedStoragePath,
+        tempStoragePaths,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setBannersSaving(false)
+
+    if (!response.ok || !result?.success || !result.task) {
+      setBannersError(result?.error ?? "Could not complete banners task.")
+      return
+    }
+
+    const completedTask = result.task as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setBannersTask(completedTask)
+    setBannersMessage("Banners completed.")
+    setBannersModalOpen(false)
+    setBannersTask(null)
+  }
+
+  const cleanupBannerOptions = async (tempStoragePaths: string[]) => {
+    if (tempStoragePaths.length === 0) return
+
+    await fetch("/api/releases/banners/cleanup", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        tempStoragePaths,
+      }),
+    }).catch(() => null)
+  }
+
+  const saveSpotifyCanvas = async (state: SpotifyCanvasState): Promise<ReleaseTask | null> => {
+    if (!spotifyCanvasTask) return null
+
+    const { state: stateToSave, cleanupPaths } = prepareSpotifyCanvasPreservationState(state)
+    setSpotifyCanvasSaving(true)
+    setSpotifyCanvasError("")
+    setSpotifyCanvasMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: JSON.stringify(stateToSave),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", spotifyCanvasTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSpotifyCanvasSaving(false)
+
+    if (error || !data) {
+      setSpotifyCanvasError(`Could not save Spotify Canvas task: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setSpotifyCanvasTask(updatedTask)
+    setSpotifyCanvasMessage("Spotify Canvas task saved.")
+    await cleanupSpotifyCanvasFiles(cleanupPaths)
+    return updatedTask
+  }
+
+  const persistSpotifyCanvas = async (state: SpotifyCanvasState): Promise<ReleaseTask | null> => {
+    if (!spotifyCanvasTask) return null
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: JSON.stringify(state),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", spotifyCanvasTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    if (error || !data) {
+      console.error("Could not persist Spotify Canvas state:", error?.message ?? "No task returned.")
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setSpotifyCanvasTask(updatedTask)
+    return updatedTask
+  }
+
+  const completeSpotifyCanvas = async (state: SpotifyCanvasState) => {
+    if (!spotifyCanvasTask) return
+
+    const { state: stateToSave, cleanupPaths } = prepareSpotifyCanvasPreservationState(state)
+    setSpotifyCanvasSaving(true)
+    setSpotifyCanvasError("")
+    setSpotifyCanvasMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: JSON.stringify(stateToSave),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", spotifyCanvasTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSpotifyCanvasSaving(false)
+
+    if (error || !data) {
+      setSpotifyCanvasError(`Could not complete Spotify Canvas task: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setSpotifyCanvasTask(completedTask)
+    setSpotifyCanvasMessage("Spotify Canvas task completed.")
+    await cleanupSpotifyCanvasFiles(cleanupPaths)
+    setSpotifyCanvasModalOpen(false)
+    setSpotifyCanvasTask(null)
+  }
+
+  const cleanupSpotifyCanvasFiles = async (storagePaths: string[]) => {
+    if (storagePaths.length === 0) return
+
+    await fetch("/api/release/canvas/cleanup", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        storagePaths,
+      }),
+    }).catch(() => null)
+  }
+
+  return (
+    <main style={themeStyle} className="min-h-screen bg-[#070A12] text-slate-100">
+      {audioUrl && (
+        <audio
+          ref={audioRef}
+          src={audioUrl}
+          preload="metadata"
+          onEnded={() => setAudioPlaying(false)}
+          onPause={() => setAudioPlaying(false)}
+          onPlay={() => setAudioPlaying(true)}
+        />
+      )}
+      <ReleaseBanner
+        release={release}
+        datePickerOpen={datePickerOpen}
+        saving={saving}
+        errorMessage={errorMessage}
+        successMessage={successMessage}
+        audioUrl={audioUrl}
+        audioError={audioError}
+        audioPlaying={audioPlaying}
+        artworkUrl={releaseArtworkUrl}
+        releaseBannerUrl={releaseBannerUrl}
+        bannerProgress={bannerProgress}
+        onToggleDatePicker={() => setDatePickerOpen((open) => !open)}
+        onSelectDate={saveReleaseDate}
+        onToggleAudio={toggleAudioPlayback}
+        onOpenSongAnalysis={() => {
+          setAnalysisModalOpen(true)
+          setTrackAnalysisMessage("")
+          if (!trackAnalysis && !trackAnalysisLoading) {
+            loadTrackAnalysis()
+          }
+        }}
+      />
+
+      <div className="mx-auto w-full max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
+        <ReleaseTimeline
+          tasks={tasks}
+          loading={tasksLoading}
+          errorMessage={tasksError}
+          actionMessage={taskMessage}
+          updatingTaskId={updatingTaskId}
+          onTaskToggle={handleTaskToggle}
+        />
+      </div>
+
+      {analysisModalOpen && (
+        <SongAnalysisModal
+          releaseTitle={release.title}
+          analysis={trackAnalysis}
+          loading={trackAnalysisLoading}
+          saving={trackAnalysisSaving}
+          reviewTask={reviewAnalysisTask}
+          errorMessage={trackAnalysisError}
+          successMessage={trackAnalysisMessage}
+          onClose={() => {
+            setAnalysisModalOpen(false)
+            setReviewAnalysisTask(null)
+          }}
+          onReload={loadTrackAnalysis}
+          onSave={saveTrackAnalysisEdits}
+          onReviewCompleted={completeReviewAnalysisTask}
+        />
+      )}
+
+      {trackStoryModalOpen && trackStoryTask && (
+        <TrackStoryModal
+          task={trackStoryTask}
+          artistPerspective={artistPerspective}
+          saving={trackStorySaving}
+          refining={trackStoryRefining}
+          errorMessage={trackStoryError}
+          successMessage={trackStoryMessage}
+          onClose={() => {
+            setTrackStoryModalOpen(false)
+            setTrackStoryTask(null)
+          }}
+          onRefine={refineTrackStory}
+          onSave={saveTrackStory}
+          onComplete={completeTrackStory}
+        />
+      )}
+
+      {songDescriptionModalOpen && songDescriptionTask && (
+        <SongDescriptionModal
+          task={songDescriptionTask}
+          saving={songDescriptionSaving}
+          generating={songDescriptionGenerating}
+          errorMessage={songDescriptionError}
+          successMessage={songDescriptionMessage}
+          onClose={() => {
+            setSongDescriptionModalOpen(false)
+            setSongDescriptionTask(null)
+          }}
+          onGenerate={generateSongDescription}
+          onSave={saveSongDescription}
+          onComplete={completeSongDescription}
+        />
+      )}
+
+      {audienceProfileModalOpen && audienceProfileTask && (
+        <AudienceProfileModal
+          task={audienceProfileTask}
+          saving={audienceProfileSaving}
+          generating={audienceProfileGenerating}
+          errorMessage={audienceProfileError}
+          successMessage={audienceProfileMessage}
+          onClose={() => {
+            setAudienceProfileModalOpen(false)
+            setAudienceProfileTask(null)
+          }}
+          onSave={saveAudienceProfile}
+          onComplete={completeAudienceProfile}
+        />
+      )}
+
+      {playlistPitchingModalOpen && playlistPitchingTask && (
+        <SpotifyEditorialPitchModal
+          task={playlistPitchingTask}
+          trackAnalysis={trackAnalysis}
+          saving={playlistPitchingSaving}
+          generating={playlistPitchingGenerating}
+          errorMessage={playlistPitchingError}
+          successMessage={playlistPitchingMessage}
+          onClose={() => {
+            setPlaylistPitchingModalOpen(false)
+            setPlaylistPitchingTask(null)
+          }}
+          onSave={saveSpotifyEditorialPitch}
+          onComplete={completeSpotifyEditorialPitch}
+        />
+      )}
+
+      {albumArtModalOpen && albumArtTask && (
+        <AlbumArtModal
+          task={albumArtTask}
+          release={release}
+          saving={albumArtSaving}
+          generating={albumArtGenerating}
+          errorMessage={albumArtError}
+          successMessage={albumArtMessage}
+          onClose={(tempStoragePaths) => {
+            cleanupAlbumArtworkOptions(tempStoragePaths)
+            setAlbumArtModalOpen(false)
+            setAlbumArtTask(null)
+          }}
+          onLoadSignedUrl={loadArtworkSignedUrl}
+          onUpload={uploadAlbumArtwork}
+          onGenerate={generateAlbumArtwork}
+          onComplete={completeAlbumArtwork}
+        />
+      )}
+
+      {bannersModalOpen && bannersTask && (
+        <BannersModal
+          task={bannersTask}
+          release={release}
+          saving={bannersSaving}
+          generating={bannersGenerating}
+          errorMessage={bannersError}
+          successMessage={bannersMessage}
+          onClose={(tempStoragePaths) => {
+            cleanupBannerOptions(tempStoragePaths)
+            setBannersModalOpen(false)
+            setBannersTask(null)
+          }}
+          onLoadSignedUrl={loadBannerSignedUrl}
+          onUpload={uploadBanner}
+          onGenerate={generateBanners}
+          onComplete={completeBanner}
+        />
+      )}
+
+      {spotifyCanvasModalOpen && spotifyCanvasTask && (
+        <SpotifyCanvasModal
+          task={spotifyCanvasTask}
+          release={release}
+          tasks={tasks}
+          artworkUrl={releaseArtworkUrl}
+          bannerUrl={releaseBannerUrl}
+          artistPhotoUrl={artistPhotoUrl}
+          saving={spotifyCanvasSaving}
+          errorMessage={spotifyCanvasError}
+          successMessage={spotifyCanvasMessage}
+          onClose={() => {
+            setSpotifyCanvasModalOpen(false)
+            setSpotifyCanvasTask(null)
+          }}
+          onSave={saveSpotifyCanvas}
+          onPersist={persistSpotifyCanvas}
+          onComplete={completeSpotifyCanvas}
+        />
+      )}
+    </main>
+  )
+}
+
+function ReleaseBanner({
+  release,
+  datePickerOpen,
+  saving,
+  errorMessage,
+  successMessage,
+  audioUrl,
+  audioError,
+  audioPlaying,
+  artworkUrl,
+  releaseBannerUrl,
+  bannerProgress,
+  onToggleDatePicker,
+  onSelectDate,
+  onToggleAudio,
+  onOpenSongAnalysis,
+}: {
+  release: ReleaseProject
+  datePickerOpen: boolean
+  saving: boolean
+  errorMessage: string
+  successMessage: string
+  audioUrl: string | null
+  audioError: string
+  audioPlaying: boolean
+  artworkUrl: string | null
+  releaseBannerUrl: string | null
+  bannerProgress: number
+  onToggleDatePicker: () => void
+  onSelectDate: (value: string) => void
+  onToggleAudio: () => void
+  onOpenSongAnalysis: () => void
+}) {
+  const hasReleaseDate = Boolean(release.release_date)
+  const bannerStyle = {
+    "--banner-progress": bannerProgress.toString(),
+  } as CSSProperties & Record<string, string>
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#070A12]/95 backdrop-blur-xl">
+      <div
+        style={bannerStyle}
+        className="release-banner relative left-1/2 right-1/2 -mx-[50vw] w-screen border-y border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/35 via-[color:var(--release-secondary)]/25 to-[color:var(--release-accent)]/30 px-5 shadow-[0_25px_60px_rgba(0,0,0,0.35)] transition-colors duration-500 md:px-8"
+      >
+        {releaseBannerUrl && (
+          <img
+            src={releaseBannerUrl}
+            alt={`${release.title} release banner`}
+            className="absolute inset-0 h-full w-full object-cover opacity-70"
+          />
+        )}
+        {releaseBannerUrl && <div className="absolute inset-0 bg-slate-950/50" />}
+        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(120deg,rgba(255,255,255,0.16),transparent_30%,transparent_70%,color-mix(in_srgb,var(--release-accent)_18%,transparent))]" />
+        <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-4 sm:gap-6">
+            <div className="release-art relative mt-2 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-[radial-gradient(circle_at_25%_20%,color-mix(in_srgb,var(--release-accent)_55%,white)_0%,transparent_32%),linear-gradient(135deg,var(--release-primary),var(--release-secondary)_58%,var(--release-accent))] shadow-[0_18px_45px_rgba(0,0,0,0.38)]">
+              {artworkUrl ? (
+                <img
+                  src={artworkUrl}
+                  alt={`${release.title} album art`}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="h-full w-full bg-[linear-gradient(135deg,rgba(255,255,255,0.2),transparent_35%,rgba(0,0,0,0.25))]" />
+              )}
+              <button
+                type="button"
+                onClick={onToggleAudio}
+                disabled={!audioUrl}
+                className={`absolute inset-0 flex bg-slate-950/10 transition hover:bg-slate-950/20 disabled:cursor-not-allowed ${
+                  artworkUrl ? "items-end justify-end p-3" : "items-center justify-center"
+                }`}
+                aria-label={audioPlaying ? "Pause track" : "Play track"}
+                title={audioError || (audioUrl ? (audioPlaying ? "Pause track" : "Play track") : "Preparing audio preview")}
+              >
+                <span className={`flex items-center justify-center rounded-full border border-white/25 bg-slate-950/45 text-white shadow-[0_14px_34px_rgba(0,0,0,0.35)] backdrop-blur transition group-hover:scale-105 ${
+                  artworkUrl ? "h-11 w-11" : "h-14 w-14"
+                }`}>
+                  {audioPlaying ? <PauseIcon /> : <PlayIcon />}
+                </span>
+              </button>
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-200/80">Release Project</p>
+              <h1 className="release-title mt-2 max-w-3xl truncate font-semibold text-white">{release.title}</h1>
+              <button
+                type="button"
+                onClick={onOpenSongAnalysis}
+                className="mt-3 inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
+              >
+                Song Analysis
+              </button>
+              {audioError && <p className="mt-2 max-w-md text-xs text-red-200">{audioError}</p>}
+            </div>
+          </div>
+
+          <div className="relative self-start sm:self-center">
+            <button
+              type="button"
+              onClick={onToggleDatePicker}
+              className={`group relative flex min-h-28 min-w-32 flex-col items-center justify-center rounded-2xl border border-white/20 bg-slate-950/45 px-5 py-4 text-center shadow-[0_18px_45px_rgba(0,0,0,0.32)] transition hover:-translate-y-0.5 hover:bg-slate-950/65 ${hasReleaseDate ? "" : "release-date-pulse"}`}
+              aria-label="Choose release date"
+            >
+              {!hasReleaseDate && <span className="pointer-events-none absolute inset-[-10px] rounded-[1.35rem] border border-[var(--release-accent)]/35 opacity-80 release-date-ring" />}
+              <span className="relative">
+                <CalendarIcon />
+                {!hasReleaseDate && <span className="absolute left-1/2 top-[54%] -translate-x-1/2 -translate-y-1/2 text-xl font-semibold text-[var(--release-accent)]">?</span>}
+              </span>
+              <span className={`mt-2 text-sm font-semibold ${hasReleaseDate ? "text-white" : "text-[var(--release-accent)]"}`}>
+                {hasReleaseDate ? formatReleaseDate(release.release_date) : "Set the date"}
+              </span>
+              {saving && <span className="mt-1 text-xs text-slate-300">Saving...</span>}
+            </button>
+
+            {datePickerOpen && (
+              <div className="absolute right-0 top-[calc(100%+0.75rem)] z-40 w-64 rounded-xl border border-white/15 bg-slate-950 p-4 shadow-[0_22px_60px_rgba(0,0,0,0.45)]">
+                <label className="block">
+                  <span className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">Release date</span>
+                  <input
+                    type="date"
+                    value={release.release_date ?? ""}
+                    disabled={saving}
+                    onChange={(event) => onSelectDate(event.target.value)}
+                    className="mt-2 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none transition [color-scheme:dark] focus:border-[var(--release-accent)]"
+                  />
+                </label>
+              </div>
+            )}
+
+            {(errorMessage || successMessage) && (
+              <p className={`absolute right-0 top-[calc(100%+0.75rem)] w-64 text-right text-xs ${errorMessage ? "text-red-300" : "text-emerald-300"} ${datePickerOpen ? "translate-y-24" : ""}`}>
+                {errorMessage || successMessage}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <style jsx>{`
+        .release-banner {
+          padding-top: calc(2rem - (1rem * var(--banner-progress)));
+          padding-bottom: calc(2rem - (1rem * var(--banner-progress)));
+        }
+
+        .release-art {
+          width: calc(8rem - (3rem * var(--banner-progress)));
+          height: calc(8rem - (3rem * var(--banner-progress)));
+          transition: width 160ms linear, height 160ms linear;
+        }
+
+        .release-title {
+          font-size: clamp(1.65rem, calc(3rem - (1rem * var(--banner-progress))), 3rem);
+          line-height: 1.05;
+          transition: font-size 160ms linear;
+        }
+
+        @media (min-width: 640px) {
+          .release-banner {
+            padding-top: calc(2.5rem - (1.25rem * var(--banner-progress)));
+            padding-bottom: calc(2.5rem - (1.25rem * var(--banner-progress)));
+          }
+
+          .release-art {
+            width: calc(11rem - (4rem * var(--banner-progress)));
+            height: calc(11rem - (4rem * var(--banner-progress)));
+          }
+        }
+
+        .release-date-pulse {
+          box-shadow: 0 18px 45px rgba(0, 0, 0, 0.32), 0 0 30px color-mix(in srgb, var(--release-accent) 34%, transparent);
+        }
+
+        .release-date-ring {
+          animation: release-ring 1.8s ease-out infinite;
+        }
+
+        @keyframes release-ring {
+          0% {
+            transform: scale(0.94);
+            opacity: 0.8;
+          }
+          100% {
+            transform: scale(1.16);
+            opacity: 0;
+          }
+        }
+      `}</style>
+    </header>
+  )
+}
+
+function SongAnalysisModal({
+  releaseTitle,
+  analysis,
+  loading,
+  saving,
+  reviewTask,
+  errorMessage,
+  successMessage,
+  onClose,
+  onReload,
+  onSave,
+  onReviewCompleted,
+}: {
+  releaseTitle: string
+  analysis: TrackAnalysis | null
+  loading: boolean
+  saving: boolean
+  reviewTask: ReleaseTask | null
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onReload: () => void
+  onSave: (updates: TrackAnalysisEditableValues) => void
+  onReviewCompleted: () => void
+}) {
+  const [form, setForm] = useState(() => buildTrackAnalysisForm(analysis))
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [allInstrumentsOpen, setAllInstrumentsOpen] = useState(false)
+  const [copiedKey, setCopiedKey] = useState("")
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setForm(buildTrackAnalysisForm(analysis))
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [analysis])
+
+  const playlists = getPlaylistMatches(analysis?.playlist_matches)
+  const visibleInstruments = getInstrumentPresenceRows(analysis?.instrument_presence, false)
+  const allInstruments = getInstrumentPresenceRows(analysis?.instrument_presence, true)
+
+  const copyText = async (key: string, value: string) => {
+    if (!value) return
+
+    await navigator.clipboard.writeText(value)
+    setCopiedKey(key)
+    window.setTimeout(() => setCopiedKey((current) => current === key ? "" : current), 1400)
+  }
+
+  const handleSave = () => {
+    onSave({
+      bpm: parseNullableNumber(form.bpm),
+      musical_key: parseNullableString(form.musical_key),
+      energy_level: parseNullableString(form.energy_level),
+      genre_tags: parseTagInput(form.genre_tags),
+      subgenre_tags: parseTagInput(form.subgenre_tags),
+      mood_tags: parseTagInput(form.mood_tags),
+      mood_advanced_tags: parseTagInput(form.mood_advanced_tags),
+      voice_presence_profile: parseNullableString(form.voice_presence_profile),
+      predominant_voice_gender: parseNullableString(form.predominant_voice_gender),
+      character_tags: parseTagInput(form.character_tags),
+      movement_tags: parseTagInput(form.movement_tags),
+      musical_era_tag: parseNullableString(form.musical_era_tag),
+      transformer_caption: parseNullableString(form.transformer_caption),
+    })
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Song Analysis</p>
+                <h2 className="mt-1 truncate text-2xl font-semibold text-white">{releaseTitle}</h2>
+                {!analysis && !loading && (
+                  <p className="mt-2 text-sm text-slate-300">Analysis has not been retrieved yet.</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {loading && <StatusPanel>Loading song analysis...</StatusPanel>}
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            {!loading && !analysis && (
+              <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-5">
+                <h3 className="text-lg font-semibold text-white">No stored analysis yet</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-300">
+                  Retrieve track data first, then this workspace will show editable Cyanite metadata, playlist matches, and debug details.
+                </p>
+                <button
+                  type="button"
+                  onClick={onReload}
+                  className="mt-4 rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-3 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+                >
+                  Check again
+                </button>
+              </div>
+            )}
+
+            {analysis && (
+              <div className="space-y-5">
+                <ModalSection title="Overview">
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <EditableField label="BPM" value={form.bpm} onChange={(value) => setForm({ ...form, bpm: value })} />
+                    <EditableField label="Key" value={form.musical_key} onChange={(value) => setForm({ ...form, musical_key: value })} />
+                    <EditableField label="Energy Level" value={form.energy_level} onChange={(value) => setForm({ ...form, energy_level: value })} />
+                  </div>
+                  <CopyableTextarea label="Genre Tags" value={form.genre_tags} copied={copiedKey === "genre"} onCopy={() => copyText("genre", form.genre_tags)} onChange={(value) => setForm({ ...form, genre_tags: value })} />
+                  <CopyableTextarea label="Subgenre Tags" value={form.subgenre_tags} copied={copiedKey === "subgenre"} onCopy={() => copyText("subgenre", form.subgenre_tags)} onChange={(value) => setForm({ ...form, subgenre_tags: value })} />
+                  <CopyableTextarea label="Mood Tags" value={form.mood_tags} copied={copiedKey === "mood"} onCopy={() => copyText("mood", form.mood_tags)} onChange={(value) => setForm({ ...form, mood_tags: value })} />
+                  <CopyableTextarea label="Advanced Mood Tags" value={form.mood_advanced_tags} copied={copiedKey === "advanced-mood"} onCopy={() => copyText("advanced-mood", form.mood_advanced_tags)} onChange={(value) => setForm({ ...form, mood_advanced_tags: value })} />
+                </ModalSection>
+
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <ModalSection title="Voice">
+                    <EditableField label="Voice Presence" value={form.voice_presence_profile} onChange={(value) => setForm({ ...form, voice_presence_profile: value })} />
+                    <EditableField label="Voice Gender" value={form.predominant_voice_gender} onChange={(value) => setForm({ ...form, predominant_voice_gender: value })} />
+                  </ModalSection>
+
+                  <ModalSection title="Character">
+                    <CopyableTextarea label="Character Tags" value={form.character_tags} copied={copiedKey === "character"} onCopy={() => copyText("character", form.character_tags)} onChange={(value) => setForm({ ...form, character_tags: value })} />
+                    <CopyableTextarea label="Movement Tags" value={form.movement_tags} copied={copiedKey === "movement"} onCopy={() => copyText("movement", form.movement_tags)} onChange={(value) => setForm({ ...form, movement_tags: value })} />
+                    <EditableField label="Musical Era" value={form.musical_era_tag} onChange={(value) => setForm({ ...form, musical_era_tag: value })} />
+                  </ModalSection>
+                </div>
+
+                <ModalSection title="Instruments">
+                  <CopyableTextarea label="Instrument Tags" value={joinTags(analysis.instrument_tags)} copied={copiedKey === "instruments"} onCopy={() => copyText("instruments", joinTags(analysis.instrument_tags))} readOnly />
+                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h4 className="text-sm font-semibold text-white">Instrument Presence</h4>
+                      {allInstruments.length > visibleInstruments.length && (
+                        <button type="button" onClick={() => setAllInstrumentsOpen((open) => !open)} className="text-xs font-semibold text-[var(--release-accent)]">
+                          {allInstrumentsOpen ? "Show active only" : "Show all"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {(allInstrumentsOpen ? allInstruments : visibleInstruments).map((item) => (
+                        <span key={item.name} className="rounded-full border border-white/12 bg-slate-950/70 px-3 py-1 text-xs text-slate-200">
+                          {humanizeKey(item.name)}: {String(item.value)}
+                        </span>
+                      ))}
+                      {(allInstrumentsOpen ? allInstruments : visibleInstruments).length === 0 && (
+                        <p className="text-sm text-slate-400">No active instruments detected.</p>
+                      )}
+                    </div>
+                  </div>
+                </ModalSection>
+
+                <ModalSection title="Playlist Matches">
+                  {playlists.length === 0 && <p className="text-sm text-slate-400">No playlist matches stored yet.</p>}
+                  <div className="grid gap-3">
+                    {playlists.map((playlist, index) => (
+                      <div key={`${playlist.url}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.035] p-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div>
+                            <h4 className="font-semibold text-white">{playlist.name || "Untitled playlist"}</h4>
+                            {playlist.description && <p className="mt-1 text-sm leading-6 text-slate-300">{playlist.description}</p>}
+                            {playlist.url && (
+                              <a href={playlist.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-sm font-semibold text-[var(--release-accent)] hover:underline">
+                                Open Spotify
+                              </a>
+                            )}
+                          </div>
+                          {playlist.url && (
+                            <button type="button" onClick={() => copyText(`playlist-${index}`, playlist.url ?? "")} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                              {copiedKey === `playlist-${index}` ? "Copied" : "Copy URL"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ModalSection>
+
+                <ModalSection title="Caption">
+                  <CopyableTextarea label="Transformer Caption" value={form.transformer_caption} copied={copiedKey === "caption"} onCopy={() => copyText("caption", form.transformer_caption)} onChange={(value) => setForm({ ...form, transformer_caption: value })} minRows={4} />
+                </ModalSection>
+
+                <section className="rounded-2xl border border-white/12 bg-slate-950/70">
+                  <button type="button" onClick={() => setDebugOpen((open) => !open)} className="flex w-full items-center justify-between px-5 py-4 text-left">
+                    <span>
+                      <span className="block text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Technical / Debug</span>
+                      <span className="mt-1 block text-lg font-semibold text-white">Segments and raw analysis</span>
+                    </span>
+                    <span className="text-sm text-slate-300">{debugOpen ? "Hide" : "Show"}</span>
+                  </button>
+                  {debugOpen && (
+                    <div className="grid gap-3 border-t border-white/10 p-5 lg:grid-cols-2">
+                      <JsonBlock title="Segments" value={analysis.segments} />
+                      <JsonBlock title="Raw Analysis" value={analysis.raw_analysis} />
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Edits save to stored song analysis only.</p>
+            <div className="flex gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button type="button" onClick={handleSave} disabled={saving || loading} className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60">
+                {saving ? "Saving..." : "Save"}
+              </button>
+              {reviewTask && (
+                <button
+                  type="button"
+                  onClick={onReviewCompleted}
+                  disabled={saving || loading || reviewTask.status === "completed"}
+                  className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {reviewTask.status === "completed" ? "Reviewed" : "Review completed"}
+                </button>
+              )}
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function SpotifyCanvasModal({
+  task,
+  release,
+  tasks,
+  artworkUrl,
+  bannerUrl,
+  artistPhotoUrl,
+  saving,
+  errorMessage,
+  successMessage,
+  onClose,
+  onSave,
+  onPersist,
+  onComplete,
+}: {
+  task: ReleaseTask
+  release: ReleaseProject
+  tasks: ReleaseTask[]
+  artworkUrl: string | null
+  bannerUrl: string | null
+  artistPhotoUrl: string | null
+  saving: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onSave: (state: SpotifyCanvasState) => Promise<ReleaseTask | null>
+  onPersist: (state: SpotifyCanvasState) => Promise<ReleaseTask | null>
+  onComplete: (state: SpotifyCanvasState) => void
+}) {
+  const initialState = parseSpotifyCanvasState(task.user_input)
+  const initialGenerationActive = isSpotifyCanvasGenerationActive(initialState.currentGeneration)
+  const [activeScreen, setActiveScreen] = useState<SpotifyCanvasState["activeScreen"]>(initialState.activeScreen)
+  const [sourceType, setSourceType] = useState<SpotifyCanvasSourceType>(initialState.sourceType)
+  const [selectedAsset, setSelectedAsset] = useState<SpotifyCanvasSelectedAsset>(initialState.selectedAsset)
+  const [generatedMotionIdeas, setGeneratedMotionIdeas] = useState<SpotifyCanvasMotionIdea[]>(initialState.generatedMotionIdeas)
+  const [selectedMotionIdeaId, setSelectedMotionIdeaId] = useState<string | null>(initialState.selectedMotionIdeaId)
+  const [motionDirection, setMotionDirection] = useState(initialState.motionDirection)
+  const [canvasCropPlan, setCanvasCropPlan] = useState<SpotifyCanvasCropPlan | null>(initialState.canvasCropPlan)
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(!initialState.canvasCropPlan || initialState.sourceType === "text_prompt")
+  const [selectedGeneratedCanvasTaskId, setSelectedGeneratedCanvasTaskId] = useState<string | null>(initialState.selectedGeneratedCanvasTaskId)
+  const [generatedCanvasItems, setGeneratedCanvasItems] = useState<SpotifyCanvasGeneratedItem[]>(initialState.generatedCanvasItems)
+  const [generatedCanvasPreviewUrls, setGeneratedCanvasPreviewUrls] = useState<Record<string, string>>({})
+  const [currentGeneration, setCurrentGeneration] = useState<SpotifyCanvasCurrentGeneration | null>(initialState.currentGeneration)
+  const [promptGenerating, setPromptGenerating] = useState(false)
+  const [promptGenerationError, setPromptGenerationError] = useState("")
+  const [generationMessage, setGenerationMessage] = useState("")
+  const [klingPayloadPreviewing, setKlingPayloadPreviewing] = useState(false)
+  const [klingPayloadPreviewError, setKlingPayloadPreviewError] = useState("")
+  const [klingPayloadPreview, setKlingPayloadPreview] = useState<unknown>(null)
+  const [klingSubmissionDebug, setKlingSubmissionDebug] = useState<unknown>(null)
+  const [canvasAttemptsUsed, setCanvasAttemptsUsed] = useState(Math.min(initialState.generatedCanvasItems.length, 5))
+  const [canvasGenerating, setCanvasGenerating] = useState(initialGenerationActive)
+  const [canvasGenerationError, setCanvasGenerationError] = useState("")
+  const [canvasTaskId, setCanvasTaskId] = useState<string | null>(initialGenerationActive ? initialState.currentGeneration?.taskId ?? null : null)
+  const [canvasProgress, setCanvasProgress] = useState<number | null>(null)
+  const [generatedCanvasUrl, setGeneratedCanvasUrl] = useState<string | null>(() => initialState.generatedCanvasItems.at(-1)?.previewUrl ?? null)
+  const [statusClock, setStatusClock] = useState(() => Date.now())
+  const showKlingPayloadPreview = process.env.NODE_ENV === "development"
+  const sourceCards = useMemo(() => buildSpotifyCanvasSourceCards({
+    tasks,
+    artworkUrl,
+    bannerUrl,
+    artistPhotoUrl,
+  }), [artistPhotoUrl, artworkUrl, bannerUrl, tasks])
+  const sourceAssets = useMemo(() => buildSpotifyCanvasSourceAssets({
+    sourceType,
+    tasks,
+    artworkUrl,
+    bannerUrl,
+    artistPhotoUrl,
+  }), [artistPhotoUrl, artworkUrl, bannerUrl, sourceType, tasks])
+  const effectiveSelectedAsset = useMemo(() => {
+    if (sourceType === "text_prompt") return emptySpotifyCanvasAsset()
+
+    const selectedAssetStillAvailable = sourceAssets.some((asset) => (
+      asset.type === selectedAsset.type &&
+      asset.id === selectedAsset.id &&
+      asset.storagePath === selectedAsset.storagePath
+    ))
+
+    return selectedAssetStillAvailable
+      ? selectedAsset
+      : sourceAssets[0]
+        ? toSpotifyCanvasSelectedAsset(sourceAssets[0])
+        : emptySpotifyCanvasAsset()
+  }, [selectedAsset, sourceAssets, sourceType])
+  const selectedSourceCard = useMemo(() => (
+    sourceCards.find((card) => card.sourceType === sourceType) ?? null
+  ), [sourceCards, sourceType])
+  const canvasGenerationReady = sourceType !== "text_prompt" &&
+    Boolean(effectiveSelectedAsset.url || effectiveSelectedAsset.storagePath) &&
+    Boolean(motionDirection.trim()) &&
+    !canvasGenerating &&
+    canvasAttemptsUsed < 5
+  const currentState: SpotifyCanvasState = {
+    activeScreen,
+    manualConfirmed: true,
+    sourceType,
+    selectedAsset: effectiveSelectedAsset,
+    generatedMotionIdeas,
+    selectedMotionIdeaId,
+    motionDirection,
+    canvasCropPlan,
+    selectedGeneratedCanvasTaskId,
+    generatedCanvasItems,
+    currentGeneration,
+  }
+  const buildCanvasState = useCallback((overrides: Partial<SpotifyCanvasState> = {}): SpotifyCanvasState => ({
+    activeScreen,
+    manualConfirmed: true,
+    sourceType,
+    selectedAsset: effectiveSelectedAsset,
+    generatedMotionIdeas,
+    selectedMotionIdeaId,
+    motionDirection,
+    canvasCropPlan,
+    selectedGeneratedCanvasTaskId,
+    generatedCanvasItems,
+    currentGeneration,
+    ...overrides,
+  }), [
+    activeScreen,
+    canvasCropPlan,
+    currentGeneration,
+    effectiveSelectedAsset,
+    generatedCanvasItems,
+    generatedMotionIdeas,
+    motionDirection,
+    selectedGeneratedCanvasTaskId,
+    selectedMotionIdeaId,
+    sourceType,
+  ])
+
+  const handleSelectSource = (nextSourceType: SpotifyCanvasSourceType) => {
+    setSourceType(nextSourceType)
+    setSelectedAsset(emptySpotifyCanvasAsset())
+    setGeneratedMotionIdeas([])
+    setSelectedMotionIdeaId(null)
+    setCanvasCropPlan(null)
+    setSourcePickerOpen(true)
+    setPromptGenerationError("")
+    setGenerationMessage("")
+  }
+
+  const appendCanvasChip = (chip: string) => {
+    setMotionDirection((currentDirection) => {
+      if (!currentDirection.trim()) return chip
+      if (currentDirection.split(",").map((part) => part.trim()).includes(chip)) return currentDirection
+      return `${currentDirection.trim()}, ${chip}`
+    })
+  }
+
+  const handleGeneratePrompt = async () => {
+    if (sourceType === "text_prompt") return
+
+    setPromptGenerating(true)
+    setPromptGenerationError("")
+    setGenerationMessage("")
+
+    const response = await fetch("/api/release/canvas/generate-prompt", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        sourceType,
+        selectedAsset: effectiveSelectedAsset,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setPromptGenerating(false)
+
+    if (!response.ok || !result?.success || !Array.isArray(result.motionIdeas)) {
+      setPromptGenerationError(result?.error ?? "Could not suggest motion ideas.")
+      return
+    }
+
+    const nextMotionIdeas = result.motionIdeas as SpotifyCanvasMotionIdea[]
+    const nextCropPlan = parseSpotifyCanvasCropPlan(result.canvasCropPlan)
+    setGeneratedMotionIdeas(nextMotionIdeas)
+    setCanvasCropPlan(nextCropPlan)
+    setSelectedMotionIdeaId(null)
+    if (nextCropPlan) setSourcePickerOpen(false)
+    setGenerationMessage(nextCropPlan ? "Canvas ideas and crop plan generated." : "Canvas ideas suggested.")
+    await onPersist(buildCanvasState({
+      generatedMotionIdeas: nextMotionIdeas,
+      selectedMotionIdeaId: null,
+      canvasCropPlan: nextCropPlan,
+    }))
+  }
+
+  const handleSelectMotionIdea = (motionIdea: SpotifyCanvasMotionIdea) => {
+    setSelectedMotionIdeaId(motionIdea.id)
+    setMotionDirection(motionIdea.motionIdea)
+  }
+
+  useEffect(() => {
+    let active = true
+    const refreshSignedUrls = async () => {
+      const nextUrls: Record<string, string> = {}
+
+      await Promise.all(generatedCanvasItems.map(async (item) => {
+        if (item.storagePath) {
+          const { data, error } = await supabase.storage
+            .from(RELEASE_CANVAS_BUCKET)
+            .createSignedUrl(item.storagePath, 60 * 60)
+
+          if (error) {
+            console.error("Could not refresh Canvas video signed URL:", error.message)
+            return
+          }
+
+          nextUrls[item.taskId] = data.signedUrl
+          return
+        }
+
+        if (item.previewUrl) {
+          nextUrls[item.taskId] = item.previewUrl
+        }
+      }))
+
+      if (!active) return
+
+      setGeneratedCanvasPreviewUrls(nextUrls)
+      const selectedTaskId = selectedGeneratedCanvasTaskId ?? generatedCanvasItems[0]?.taskId ?? null
+      setGeneratedCanvasUrl(selectedTaskId ? nextUrls[selectedTaskId] ?? null : null)
+    }
+
+    refreshSignedUrls()
+
+    return () => {
+      active = false
+    }
+  }, [generatedCanvasItems, selectedGeneratedCanvasTaskId])
+
+  const pollCanvasStatus = useCallback(async (taskId: string) => {
+    const response = await fetch(`/api/release/canvas/status?id=${encodeURIComponent(taskId)}&releaseId=${encodeURIComponent(release.id)}`)
+    const result = await response.json().catch(() => null)
+    const checkedAt = new Date().toISOString()
+
+    if (!response.ok || !result?.success) {
+      if (result?.rawResponse) {
+        const previousGeneration = currentGeneration?.taskId === taskId ? currentGeneration : null
+        const failedRefreshGeneration: SpotifyCanvasCurrentGeneration = {
+          taskId,
+          status: typeof result.status === "string" ? result.status : previousGeneration?.status ?? "unknown",
+          startedAt: previousGeneration?.startedAt ?? checkedAt,
+          lastCheckedAt: checkedAt,
+          lastStatusChangeAt: previousGeneration?.lastStatusChangeAt ?? checkedAt,
+          rawStatus: result.rawResponse,
+          sourceType: previousGeneration?.sourceType ?? sourceType,
+          selectedAsset: previousGeneration?.selectedAsset ?? effectiveSelectedAsset,
+          motionDirection: previousGeneration?.motionDirection ?? motionDirection,
+          sourcePreparedPath: previousGeneration?.sourcePreparedPath ?? (typeof result.sourcePreparedPath === "string" ? result.sourcePreparedPath : null),
+          originalImageDimensions: previousGeneration?.originalImageDimensions ?? parseSpotifyCanvasImageDimensions(result.originalImageDimensions),
+          preparedSourceDimensions: previousGeneration?.preparedSourceDimensions ?? parseSpotifyCanvasImageDimensions(result.preparedSourceDimensions),
+        }
+
+        setCurrentGeneration(failedRefreshGeneration)
+        await onPersist(buildCanvasState({ currentGeneration: failedRefreshGeneration }))
+      }
+
+      setCanvasGenerationError(result?.error ?? "Could not load Canvas generation status.")
+      return
+    }
+
+    const nextStatus = typeof result.status === "string" ? result.status : null
+    const previousGeneration = currentGeneration?.taskId === taskId ? currentGeneration : null
+    const startedAt = previousGeneration?.startedAt ?? checkedAt
+    const statusChanged = previousGeneration?.status !== nextStatus
+    const nextGenerationBase: SpotifyCanvasCurrentGeneration = {
+      taskId,
+      status: nextStatus,
+      startedAt,
+      lastCheckedAt: checkedAt,
+      lastStatusChangeAt: statusChanged ? checkedAt : previousGeneration?.lastStatusChangeAt ?? checkedAt,
+      rawStatus: result.rawResponse ?? null,
+      sourceType: previousGeneration?.sourceType ?? sourceType,
+      selectedAsset: previousGeneration?.selectedAsset ?? effectiveSelectedAsset,
+      motionDirection: previousGeneration?.motionDirection ?? motionDirection,
+      sourcePreparedPath: previousGeneration?.sourcePreparedPath ?? (typeof result.sourcePreparedPath === "string" ? result.sourcePreparedPath : null),
+      originalImageDimensions: previousGeneration?.originalImageDimensions ?? parseSpotifyCanvasImageDimensions(result.originalImageDimensions),
+      preparedSourceDimensions: previousGeneration?.preparedSourceDimensions ?? parseSpotifyCanvasImageDimensions(result.preparedSourceDimensions),
+    }
+
+    setCanvasProgress(typeof result.progress === "number" ? result.progress : null)
+
+    if (isKlingFailureStatus(result.status)) {
+      const failedGeneration = {
+        ...nextGenerationBase,
+        status: nextStatus ?? "failed",
+      }
+
+      setCurrentGeneration(failedGeneration)
+      setCanvasGenerating(false)
+      setCanvasGenerationError("Canvas generation failed in Kling.")
+      await onPersist(buildCanvasState({ currentGeneration: failedGeneration }))
+      return
+    }
+
+    const previewUrl = typeof result.signedUrl === "string" && result.signedUrl
+      ? result.signedUrl
+      : typeof result.videoUrl === "string" && result.videoUrl
+        ? result.videoUrl
+        : null
+
+    if (typeof result.storageError === "string" && result.storageError) {
+      setCanvasGenerationError(`Canvas generated, but temporary storage failed: ${result.storageError}`)
+    }
+
+    if (isKlingCompletedStatus(nextStatus) && !previewUrl) {
+      const completedWithoutUrl = {
+        ...nextGenerationBase,
+        status: nextStatus ?? "completed",
+      }
+
+      setCurrentGeneration(completedWithoutUrl)
+      setCanvasGenerating(false)
+      setCanvasGenerationError("Kling completed, but video URL was not found. Check raw response.")
+      await onPersist(buildCanvasState({ currentGeneration: completedWithoutUrl }))
+      return
+    }
+
+    if (previewUrl) {
+      const generatedItem: SpotifyCanvasGeneratedItem = {
+        taskId,
+        storagePath: typeof result.storagePath === "string" ? result.storagePath : null,
+        sourcePreparedPath: nextGenerationBase.sourcePreparedPath,
+        previewUrl: typeof result.storagePath === "string" ? null : previewUrl,
+        sourceType: nextGenerationBase.sourceType,
+        selectedAsset: nextGenerationBase.selectedAsset,
+        motionDirection: nextGenerationBase.motionDirection,
+        createdAt: new Date().toISOString(),
+      }
+      const completedGeneration = {
+        ...nextGenerationBase,
+        status: nextStatus ?? "completed",
+      }
+      const nextItems = generatedCanvasItems.some((item) => item.taskId === taskId)
+        ? generatedCanvasItems.map((item) => item.taskId === taskId ? generatedItem : item)
+        : [...generatedCanvasItems, generatedItem]
+      const nextSelectedCanvasTaskId = selectedGeneratedCanvasTaskId ?? taskId
+
+      setGeneratedCanvasItems(nextItems)
+      setSelectedGeneratedCanvasTaskId(nextSelectedCanvasTaskId)
+      setGeneratedCanvasPreviewUrls((currentUrls) => ({
+        ...currentUrls,
+        [taskId]: previewUrl,
+      }))
+      setCurrentGeneration(completedGeneration)
+      setGeneratedCanvasUrl(previewUrl)
+      setCanvasGenerating(false)
+      setGenerationMessage("Canvas video generated.")
+      await onPersist(buildCanvasState({
+        generatedCanvasItems: nextItems,
+        selectedGeneratedCanvasTaskId: nextSelectedCanvasTaskId,
+        currentGeneration: completedGeneration,
+      }))
+      return
+    }
+
+    setCurrentGeneration(nextGenerationBase)
+    await onPersist(buildCanvasState({ currentGeneration: nextGenerationBase }))
+  }, [
+    buildCanvasState,
+    currentGeneration,
+    effectiveSelectedAsset,
+    generatedCanvasItems,
+    motionDirection,
+    onPersist,
+    release.id,
+    selectedGeneratedCanvasTaskId,
+    sourceType,
+  ])
+
+  const handleGenerateCanvas = async () => {
+    if (!canvasGenerationReady) return
+
+    setCanvasGenerating(true)
+    setCanvasGenerationError("")
+    setGenerationMessage("")
+    setCanvasTaskId(null)
+    setCanvasProgress(null)
+    setGeneratedCanvasUrl(null)
+    setKlingSubmissionDebug(null)
+
+    const response = await fetch("/api/release/canvas/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        sourceType,
+        selectedAsset: effectiveSelectedAsset,
+        motionDirection,
+        canvasCropPlan,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    if (!response.ok || !result?.success || !result.taskId) {
+      setCanvasGenerating(false)
+      setCanvasGenerationError(result?.error ?? "Could not submit Canvas generation.")
+      setKlingSubmissionDebug(result?.klingRequestDebug ?? result ?? null)
+      return
+    }
+
+    setKlingSubmissionDebug(result.klingRequestDebug ?? null)
+    setCanvasAttemptsUsed((attempts) => attempts + 1)
+    setCanvasTaskId(result.taskId)
+    const startedAt = new Date().toISOString()
+    const acceptedGeneration: SpotifyCanvasCurrentGeneration = {
+      taskId: result.taskId,
+      status: "submitted",
+      startedAt,
+      lastCheckedAt: startedAt,
+      lastStatusChangeAt: startedAt,
+      rawStatus: result.rawResponse ?? null,
+      sourceType,
+      selectedAsset: effectiveSelectedAsset,
+      motionDirection,
+      sourcePreparedPath: typeof result.sourcePreparedPath === "string" ? result.sourcePreparedPath : null,
+      originalImageDimensions: parseSpotifyCanvasImageDimensions(result.originalImageDimensions),
+      preparedSourceDimensions: parseSpotifyCanvasImageDimensions(result.preparedSourceDimensions),
+    }
+
+    setCurrentGeneration(acceptedGeneration)
+    setGenerationMessage("Canvas generation submitted.")
+    await onPersist(buildCanvasState({ currentGeneration: acceptedGeneration }))
+    await pollCanvasStatus(result.taskId)
+  }
+
+  useEffect(() => {
+    if (!canvasTaskId || !canvasGenerating || generatedCanvasUrl) return
+
+    const interval = window.setInterval(() => {
+      pollCanvasStatus(canvasTaskId)
+    }, 5000)
+
+    return () => {
+      window.clearInterval(interval)
+    }
+  }, [canvasGenerating, canvasTaskId, generatedCanvasUrl, pollCanvasStatus])
+
+  useEffect(() => {
+    if (!currentGeneration) return
+
+    const interval = window.setInterval(() => {
+      setStatusClock(Date.now())
+    }, 30000)
+
+    return () => {
+      window.clearInterval(interval)
+    }
+  }, [currentGeneration])
+
+  const handleManualRefreshStatus = async () => {
+    const taskId = canvasTaskId ?? currentGeneration?.taskId
+    if (!taskId) return
+
+    await pollCanvasStatus(taskId)
+  }
+
+  const handlePreviewKlingPayload = async () => {
+    if (sourceType === "text_prompt") return
+
+    setKlingPayloadPreviewing(true)
+    setKlingPayloadPreviewError("")
+    setKlingPayloadPreview(null)
+
+    const response = await fetch("/api/release/canvas/preview-kling-payload", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+        imageUrl: effectiveSelectedAsset.url,
+        sourceType,
+        motionDirection,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setKlingPayloadPreviewing(false)
+
+    if (!response.ok || !result?.success) {
+      setKlingPayloadPreviewError(result?.error ?? "Could not preview Kling payload.")
+      return
+    }
+
+    console.log("[Kling canvas preview]", result.payload)
+    setKlingPayloadPreview(result.payload)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(94vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Spotify Canvas</h2>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveScreen("guide")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  activeScreen === "guide"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Canvas Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveScreen("ai")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  activeScreen === "ai"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Generate
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            {activeScreen === "guide" ? (
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <h3 className="text-lg font-semibold text-white">Canvas Guide</h3>
+                <p className="mt-3 text-sm leading-6 text-slate-300">
+                  Spotify Canvas is a short vertical looping visual for your track. Recommended format: 3–8 seconds, vertical 9:16, MP4, no audio, designed to loop smoothly.
+                </p>
+                <p className="mt-3 text-sm leading-6 text-slate-300">
+                  You create or export the Canvas outside ReleaseBud, then upload it in Spotify for Artists for the matching track. Keep it simple, readable at phone size, and avoid key visual details near the edges where Spotify may crop or overlay controls.
+                </p>
+                <div className="mt-6 grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-xl border border-white/12 bg-white/[0.04] p-4">
+                    <h4 className="text-sm font-semibold text-white">Ways to create one</h4>
+                    <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
+                      <li>Animate your album art in Canva, CapCut, After Effects, or Premiere Rush.</li>
+                      <li>Film a simple vertical phone video: performance detail, studio moment, lyric texture, or moving light.</li>
+                      <li>Create a looping visual in Runway, Pika, Kaiber, or a similar video tool, then trim it to 3-8 seconds.</li>
+                    </ul>
+                  </div>
+                  <div className="rounded-xl border border-white/12 bg-white/[0.04] p-4">
+                    <h4 className="text-sm font-semibold text-white">Upload in Spotify for Artists</h4>
+                    <ol className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
+                      <li>Open Spotify for Artists and choose the release track.</li>
+                      <li>Go to the Canvas section for that song.</li>
+                      <li>Upload a vertical MP4 with no audio, preview the loop, then save it.</li>
+                    </ol>
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <section className="space-y-5">
+                <div className="grid gap-5 lg:grid-cols-[0.95fr_1.35fr]">
+                  <div className="space-y-4 rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-lg font-semibold text-white">Generation Source</h3>
+                        {!sourcePickerOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setSourcePickerOpen(true)}
+                            className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+                          >
+                            Select different generation source
+                          </button>
+                        )}
+                      </div>
+                      {sourcePickerOpen ? (
+                        <div className="mt-3 grid grid-cols-2 gap-3">
+                          {sourceCards.map((card) => {
+                            const selected = sourceType === card.sourceType
+
+                            return (
+                              <button
+                                key={card.sourceType}
+                                type="button"
+                                onClick={() => {
+                                  handleSelectSource(card.sourceType)
+                                  setSelectedAsset(toSpotifyCanvasSelectedAsset(card))
+                                }}
+                                className={`overflow-hidden rounded-xl border bg-white/[0.04] text-left transition ${
+                                  selected
+                                    ? "border-[var(--release-accent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--release-accent)_28%,transparent)]"
+                                    : "border-white/12 hover:border-white/25"
+                                }`}
+                              >
+                                <div className="aspect-[4/3] bg-white/[0.04]">
+                                  {card.url ? (
+                                    <img
+                                      src={card.url}
+                                      alt={card.label}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_35%_25%,color-mix(in_srgb,var(--release-accent)_24%,transparent),transparent_45%),linear-gradient(135deg,rgba(255,255,255,0.09),rgba(255,255,255,0.02))] text-sm font-semibold text-slate-300">
+                                      {card.sourceType === "text_prompt" ? "Prompt" : "No image"}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 p-3">
+                                  <span className={`text-sm font-semibold ${selected ? "text-[var(--release-accent)]" : "text-white"}`}>{card.label}</span>
+                                  {selected && <span className="rounded-full border border-[var(--release-accent)]/40 px-2 py-0.5 text-[11px] font-semibold text-[var(--release-accent)]">Selected</span>}
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-3 rounded-xl border border-white/12 bg-white/[0.03] p-3">
+                          <div className="flex items-center gap-3">
+                            {selectedSourceCard?.url ? (
+                              <img
+                                src={selectedSourceCard.url}
+                                alt={selectedSourceCard.label}
+                                className="h-14 w-14 rounded-lg object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/[0.06] text-xs font-semibold text-slate-400">
+                                Source
+                              </div>
+                            )}
+                            <div>
+                              <p className="text-sm font-semibold text-white">{selectedSourceCard?.label ?? "Selected source"}</p>
+                              <p className="mt-1 text-xs text-slate-400">Using this source for the 9:16 crop below.</p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {sourceType !== "text_prompt" && (
+                      <div className="rounded-xl border border-white/12 bg-white/[0.03] p-4">
+                        <button
+                          type="button"
+                          onClick={handleGeneratePrompt}
+                          disabled={promptGenerating || (!effectiveSelectedAsset.url && !effectiveSelectedAsset.storagePath)}
+                          className="w-full rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {promptGenerating ? "Suggesting Ideas..." : "Generate Canvas Ideas"}
+                        </button>
+                        {promptGenerationError && <p className="mt-3 text-sm text-red-300">{promptGenerationError}</p>}
+                        {generationMessage && <p className="mt-3 text-sm font-semibold text-[var(--release-accent)]">{generationMessage}</p>}
+                      </div>
+                    )}
+
+                    {sourceType !== "text_prompt" && canvasCropPlan && effectiveSelectedAsset.url && (
+                      <div className="rounded-xl border border-white/12 bg-white/[0.03] p-4">
+                        <h4 className="text-sm font-semibold text-white">Crop Preview</h4>
+                        <CanvasCropPreview imageUrl={effectiveSelectedAsset.url} cropPlan={canvasCropPlan} />
+                        <p className="mt-3 text-sm leading-6 text-slate-300">{canvasCropPlan.reason}</p>
+                        {canvasCropPlan.preserve.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {canvasCropPlan.preserve.map((item) => (
+                              <span key={item} className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-semibold text-slate-300">
+                                Preserve: {item}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {sourceType === "text_prompt" && (
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">Prompt Builder</h4>
+                        <div className="mt-3 space-y-4">
+                          {SPOTIFY_CANVAS_PROMPT_GROUPS.map((group) => (
+                            <div key={group.label}>
+                              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">{group.label}</p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {group.chips.map((chip) => {
+                                  const selected = motionDirection.split(",").map((part) => part.trim()).includes(chip)
+
+                                  return (
+                                    <button
+                                      key={chip}
+                                      type="button"
+                                      onClick={() => appendCanvasChip(chip)}
+                                      className={`rounded-full border px-3 py-2 text-sm font-semibold transition ${
+                                        selected
+                                          ? "border-[var(--release-accent)] bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                                          : "border-white/12 bg-white/[0.04] text-slate-300 hover:border-white/25 hover:text-white"
+                                      }`}
+                                    >
+                                      {chip}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                    <h3 className="text-lg font-semibold text-white">Motion Direction</h3>
+                    {generatedMotionIdeas.length > 0 && (
+                      <div className="mt-4">
+                        <p className="mb-3 text-sm font-semibold text-slate-300">Canvas Motion Ideas</p>
+                        <div className="mt-4 grid gap-3 md:grid-cols-3">
+                        {generatedMotionIdeas.map((motionIdea) => (
+                          <button
+                            key={motionIdea.id}
+                            type="button"
+                            onClick={() => handleSelectMotionIdea(motionIdea)}
+                            className={`min-h-40 rounded-xl border p-3 text-left transition ${
+                              selectedMotionIdeaId === motionIdea.id
+                                ? "border-[var(--release-accent)] bg-[color:var(--release-accent)]/12 shadow-[0_0_0_2px_color-mix(in_srgb,var(--release-accent)_24%,transparent)]"
+                                : "border-white/12 bg-white/[0.04] hover:border-white/25"
+                            }`}
+                          >
+                            <p className="text-sm font-semibold text-white">{motionIdea.title}</p>
+                            <p className="mt-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--release-accent)]">
+                              Loop Style: {motionIdea.loopStyle}
+                            </p>
+                            <p className="mt-2 line-clamp-5 text-sm leading-6 text-slate-300">{motionIdea.motionIdea}</p>
+                          </button>
+                        ))}
+                        </div>
+                      </div>
+                    )}
+                    <textarea
+                      value={motionDirection}
+                      onChange={(event) => setMotionDirection(event.target.value)}
+                      placeholder="Describe how the image or scene should move, what the camera should do, what mood it should create, and what should stay unchanged."
+                      className="mt-3 min-h-[360px] w-full resize-none rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-500 focus:border-[var(--release-accent)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="text-lg font-semibold text-white">Canvas Generations Used</h3>
+                      <p className="mt-1 text-sm text-slate-400">{canvasAttemptsUsed} / 5</p>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08] sm:max-w-xs">
+                      <div className="h-full w-0 rounded-full bg-[var(--release-accent)]" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGenerateCanvas}
+                      disabled={!canvasGenerationReady}
+                      className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {canvasGenerating ? "Generating Canvas..." : "Generate Canvas"}
+                    </button>
+                    {showKlingPayloadPreview && sourceType !== "text_prompt" && (
+                      <button
+                        type="button"
+                        onClick={handlePreviewKlingPayload}
+                        disabled={klingPayloadPreviewing || !effectiveSelectedAsset.url || !motionDirection.trim()}
+                        className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {klingPayloadPreviewing ? "Building Preview..." : "Preview Kling Payload"}
+                      </button>
+                    )}
+                  </div>
+                  {generationMessage && <p className="mt-3 text-sm font-semibold text-[var(--release-accent)]">{generationMessage}</p>}
+                  {canvasGenerationError && <p className="mt-3 text-sm text-red-300">{canvasGenerationError}</p>}
+                  {klingSubmissionDebug ? (
+                    <details className="mt-4 rounded-xl border border-red-300/20 bg-red-950/20 p-4" open>
+                      <summary className="cursor-pointer text-sm font-semibold text-red-100">Kling submission debug</summary>
+                      <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-black/35 p-3 text-xs leading-5 text-red-100/85">
+                        {JSON.stringify(klingSubmissionDebug, null, 2)}
+                      </pre>
+                    </details>
+                  ) : null}
+                  {currentGeneration && (
+                    <div className="mt-4 rounded-xl border border-white/12 bg-white/[0.03] p-4">
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                        <h4 className="text-sm font-semibold text-white">Kling generation status</h4>
+                        <button
+                          type="button"
+                          onClick={handleManualRefreshStatus}
+                          className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+                        >
+                          Refresh Status
+                        </button>
+                      </div>
+                      <div className="mt-3 grid gap-2 text-xs text-slate-300 md:grid-cols-2">
+                        <span className="rounded-lg border border-white/10 px-3 py-2">Task ID: {currentGeneration.taskId}</span>
+                        <span className="rounded-lg border border-white/10 px-3 py-2">Status: {currentGeneration.status ?? "Unknown"}</span>
+                        <span className="rounded-lg border border-white/10 px-3 py-2">Elapsed: {formatElapsedTime(currentGeneration.startedAt, statusClock)}</span>
+                        <span className="rounded-lg border border-white/10 px-3 py-2">Since status change: {formatElapsedTime(currentGeneration.lastStatusChangeAt, statusClock)}</span>
+                        <span className="rounded-lg border border-white/10 px-3 py-2">Last checked: {formatStatusTimestamp(currentGeneration.lastCheckedAt)}</span>
+                        {canvasProgress !== null && <span className="rounded-lg border border-white/10 px-3 py-2">Progress: {canvasProgress}%</span>}
+                        {currentGeneration.sourcePreparedPath && (
+                          <span className="rounded-lg border border-white/10 px-3 py-2 md:col-span-2">Prepared source path: {currentGeneration.sourcePreparedPath}</span>
+                        )}
+                        {currentGeneration.originalImageDimensions && (
+                          <span className="rounded-lg border border-white/10 px-3 py-2">
+                            Original image: {currentGeneration.originalImageDimensions.width}x{currentGeneration.originalImageDimensions.height}
+                          </span>
+                        )}
+                        {currentGeneration.preparedSourceDimensions && (
+                          <span className="rounded-lg border border-white/10 px-3 py-2">
+                            Prepared source: {currentGeneration.preparedSourceDimensions.width}x{currentGeneration.preparedSourceDimensions.height}
+                          </span>
+                        )}
+                        {canvasCropPlan && (
+                          <>
+                            <span className="rounded-lg border border-white/10 px-3 py-2">Crop focus X: {canvasCropPlan.focusX.toFixed(2)}</span>
+                            <span className="rounded-lg border border-white/10 px-3 py-2">Crop focus Y: {canvasCropPlan.focusY.toFixed(2)}</span>
+                            <span className="rounded-lg border border-white/10 px-3 py-2 md:col-span-2">Crop reason: {canvasCropPlan.reason}</span>
+                          </>
+                        )}
+                      </div>
+                      {getKlingRawStatusSummary(currentGeneration.rawStatus) && (
+                        <p className="mt-3 text-xs leading-5 text-slate-400">
+                          Raw status: {getKlingRawStatusSummary(currentGeneration.rawStatus)}
+                        </p>
+                      )}
+                      {currentGeneration.rawStatus ? (
+                        <details className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                          <summary className="cursor-pointer text-xs font-semibold text-slate-300">Raw Kling response</summary>
+                          <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap text-xs leading-5 text-slate-400">
+                            {JSON.stringify(currentGeneration.rawStatus, null, 2)}
+                          </pre>
+                        </details>
+                      ) : null}
+                      {isLongRunningGeneration(currentGeneration.startedAt, statusClock) && isSpotifyCanvasGenerationActive(currentGeneration) && (
+                        <p className="mt-3 text-sm font-semibold text-amber-200">
+                          Still processing. You can keep waiting or click Refresh Status.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {klingPayloadPreviewError && <p className="mt-3 text-sm text-red-300">{klingPayloadPreviewError}</p>}
+                  {showKlingPayloadPreview && klingPayloadPreview ? (
+                    <details className="mt-4 rounded-xl border border-white/12 bg-slate-950/70 p-4">
+                      <summary className="cursor-pointer text-sm font-semibold text-slate-200">Kling payload preview</summary>
+                      <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-black/35 p-3 text-xs leading-5 text-slate-300">
+                        {JSON.stringify(klingPayloadPreview, null, 2)}
+                      </pre>
+                    </details>
+                  ) : null}
+                </div>
+
+                <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5">
+                  <h3 className="text-lg font-semibold text-white">Generated Canvases</h3>
+                  {generatedCanvasItems.length > 0 ? (
+                    <div className="mt-4 flex flex-wrap justify-center gap-4">
+                      {generatedCanvasItems.map((item, index) => {
+                        const previewUrl = generatedCanvasPreviewUrls[item.taskId] ?? item.previewUrl
+                        const selected = selectedGeneratedCanvasTaskId === item.taskId || (!selectedGeneratedCanvasTaskId && index === 0)
+
+                        return (
+                          <div
+                            key={item.taskId}
+                            className={`group w-full max-w-[220px] rounded-2xl border bg-white/[0.03] p-2 text-left transition ${
+                              selected
+                                ? "border-[var(--release-accent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--release-accent)_28%,transparent)]"
+                                : "border-white/12 hover:border-white/25"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedGeneratedCanvasTaskId(item.taskId)
+                                if (previewUrl) setGeneratedCanvasUrl(previewUrl)
+                              }}
+                              className="block w-full"
+                            >
+                              {previewUrl ? (
+                                <video
+                                  src={previewUrl}
+                                  autoPlay
+                                  muted
+                                  loop
+                                  playsInline
+                                  className="aspect-[9/16] w-full rounded-xl bg-black object-cover"
+                                />
+                              ) : (
+                                <div className="flex aspect-[9/16] w-full items-center justify-center rounded-xl bg-black text-sm text-slate-400">
+                                  Loading preview
+                                </div>
+                              )}
+                            </button>
+                            <div className="flex items-center justify-between gap-2 px-2 py-3">
+                              <span className="text-sm font-semibold text-white">Canvas {index + 1}</span>
+                              <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                selected
+                                  ? "border-[var(--release-accent)]/50 text-[var(--release-accent)]"
+                                  : "border-white/12 text-slate-400"
+                              }`}>
+                                {selected ? "Selected" : "Select"}
+                              </span>
+                            </div>
+                            {item.storagePath ? (
+                              <a
+                                href={buildCanvasDownloadUrl(release.id, item.storagePath, `${release.slug || release.title}-canvas-${index + 1}.mp4`)}
+                                className="mx-2 mb-2 inline-flex w-[calc(100%-1rem)] justify-center rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
+                              >
+                                Download
+                              </a>
+                            ) : null}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="mt-4 rounded-xl border border-dashed border-white/15 bg-white/[0.025] p-8 text-center">
+                      <p className="text-sm text-slate-400">No Canvas videos generated yet.</p>
+                      <p className="mt-2 text-xs text-slate-500">Generated Canvas previews will appear here for selection.</p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Mark this complete once your Canvas plan is clear or uploaded in Spotify for Artists.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onSave(currentState)}
+                disabled={saving}
+                className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(currentState)}
+                disabled={saving}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Completed
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function CanvasCropPreview({
+  imageUrl,
+  cropPlan,
+}: {
+  imageUrl: string
+  cropPlan: SpotifyCanvasCropPlan
+}) {
+  const [dimensions, setDimensions] = useState<SpotifyCanvasImageDimensions | null>(null)
+
+  return (
+    <div className="relative mt-3 overflow-hidden rounded-xl border border-white/12 bg-black">
+      <img
+        src={imageUrl}
+        alt="Canvas crop preview"
+        onLoad={(event) => {
+          setDimensions({
+            width: event.currentTarget.naturalWidth,
+            height: event.currentTarget.naturalHeight,
+          })
+        }}
+        className="block w-full"
+      />
+      <div className="pointer-events-none absolute inset-0 bg-black/45" />
+      <div
+        className="pointer-events-none absolute border-2 border-[var(--release-accent)] shadow-[0_0_0_999px_rgba(0,0,0,0.42),0_0_28px_color-mix(in_srgb,var(--release-accent)_42%,transparent)]"
+        style={getCanvasCropOverlayStyle(cropPlan, dimensions)}
+      >
+        <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-slate-950 bg-[var(--release-accent)] shadow-lg" />
+      </div>
+    </div>
+  )
+}
+
+function AlbumArtModal({
+  task,
+  release,
+  saving,
+  generating,
+  errorMessage,
+  successMessage,
+  onClose,
+  onLoadSignedUrl,
+  onUpload,
+  onGenerate,
+  onComplete,
+}: {
+  task: ReleaseTask
+  release: ReleaseProject
+  saving: boolean
+  generating: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: (tempStoragePaths: string[]) => void
+  onLoadSignedUrl: (storagePath: string) => Promise<string | null>
+  onUpload: (file: File, promptText: string) => Promise<AlbumArtworkOption | null>
+  onGenerate: (promptText: string, selectedChips: string[]) => Promise<AlbumArtworkGenerationResult>
+  onComplete: (promptText: string, selectedStoragePath: string, tempStoragePaths: string[]) => void
+}) {
+  const [mode, setMode] = useState<"upload" | "generate">("generate")
+  const [promptText, setPromptText] = useState(task.user_input ?? "")
+  const [selectedChips, setSelectedChips] = useState<string[]>(() => (
+    ALBUM_ART_CHIPS.filter((chip) => (task.user_input ?? "").includes(chip))
+  ))
+  const [selectedArtwork, setSelectedArtwork] = useState<AlbumArtworkOption | null>(null)
+  const [generatedOptions, setGeneratedOptions] = useState<AlbumArtworkOption[]>([])
+  const [currentArtworkUrl, setCurrentArtworkUrl] = useState<string | null>(null)
+  const [attemptsRemaining, setAttemptsRemaining] = useState(() => getGenerationAttemptsRemaining(task.generation_attempt_log))
+
+  useEffect(() => {
+    let active = true
+
+    if (!task.ai_output) return
+
+    onLoadSignedUrl(task.ai_output).then((signedUrl) => {
+      if (!active) return
+
+      setCurrentArtworkUrl(signedUrl)
+      if (signedUrl) {
+        setSelectedArtwork({
+          storagePath: task.ai_output ?? "",
+          signedUrl,
+        })
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [onLoadSignedUrl, task.ai_output])
+
+  const tempStoragePaths = generatedOptions.map((option) => option.storagePath)
+
+  const toggleChip = (chip: string) => {
+    const nextSelected = selectedChips.includes(chip)
+      ? selectedChips.filter((selectedChip) => selectedChip !== chip)
+      : [...selectedChips, chip]
+
+    setSelectedChips(nextSelected)
+    setPromptText((current) => selectedChips.includes(chip)
+      ? removeChipFromPrompt(current, chip)
+      : appendChipToPrompt(current, chip)
+    )
+  }
+
+  const handleGenerate = async () => {
+    const result = await onGenerate(promptText, selectedChips)
+    const options = result.options
+
+    if (result.attemptsRemaining !== null) {
+      setAttemptsRemaining(result.attemptsRemaining)
+    }
+
+    if (options.length > 0) {
+      setGeneratedOptions((current) => [...current, ...options].slice(-10))
+      setSelectedArtwork(options[0])
+    }
+  }
+
+  const handleUpload = async (file: File | null) => {
+    if (!file) return
+
+    const uploadedArtwork = await onUpload(file, promptText)
+
+    if (uploadedArtwork) {
+      setCurrentArtworkUrl(uploadedArtwork.signedUrl)
+      setSelectedArtwork(uploadedArtwork)
+    }
+  }
+
+  const handleClose = () => {
+    onClose(tempStoragePaths)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(94vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Album Art</h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            {currentArtworkUrl && (
+              <section className="mb-5 rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <h3 className="text-lg font-semibold text-white">Selected Artwork</h3>
+                <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end">
+                  <img
+                    src={currentArtworkUrl}
+                    alt={`${release.title} album art`}
+                    className="aspect-square w-48 rounded-xl border border-white/12 object-cover shadow-[0_18px_45px_rgba(0,0,0,0.35)]"
+                  />
+                  <div className="max-w-lg">
+                    <p className="text-sm leading-6 text-slate-300">
+                      This is the current selected artwork. You can upload a replacement or generate new options below.
+                    </p>
+                    <a
+                      href={buildArtworkDownloadUrl(release.id, selectedArtwork?.storagePath ?? task.ai_output, `${release.slug || release.title}-album-art.webp`)}
+                      className="mt-4 inline-flex rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+                    >
+                      Download artwork
+                    </a>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <div className="mb-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setMode("upload")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  mode === "upload"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Upload your own image
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("generate")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  mode === "generate"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Generate new artwork
+              </button>
+            </div>
+
+            {mode === "upload" && (
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <h3 className="text-lg font-semibold text-white">Upload your own image</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-300">Upload a square PNG, JPEG, or WebP image. It will become the selected final artwork for this release.</p>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={saving}
+                  onChange={(event) => handleUpload(event.target.files?.[0] ?? null)}
+                  className="mt-4 block w-full rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-200 file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--release-accent)] file:px-3 file:py-2 file:text-sm file:font-semibold file:text-slate-950"
+                />
+              </section>
+            )}
+
+            {mode === "generate" && (
+              <div className="space-y-5">
+                <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                  <h3 className="text-lg font-semibold text-white">Do you have an idea of what should be on the album art of your release?</h3>
+                  <div className="mt-4 grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+                    <div className="flex max-h-80 flex-col gap-2 overflow-y-auto rounded-xl border border-white/10 bg-white/[0.025] p-3 lg:h-80">
+                      {ALBUM_ART_CHIPS.map((chip) => {
+                        const selected = selectedChips.includes(chip)
+
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => toggleChip(chip)}
+                            className={`w-full rounded-xl border px-3 py-2 text-left text-sm leading-5 transition ${
+                              selected
+                                ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/14 text-white shadow-[0_0_22px_color-mix(in_srgb,var(--release-accent)_18%,transparent)]"
+                                : "border-white/12 bg-white/[0.04] text-slate-200 hover:border-[var(--release-accent)]/50 hover:bg-[color:var(--release-accent)]/10 hover:text-white"
+                            }`}
+                          >
+                            {chip}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <textarea
+                      value={promptText}
+                      onChange={(event) => setPromptText(event.target.value)}
+                      className="h-80 resize-none overflow-y-auto rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                      placeholder="Share your idea or skip if you want it to be built based on what we already know about the release"
+                    />
+                  </div>
+                  <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                    <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+                      {attemptsRemaining}/5 generations left today
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleGenerate}
+                      disabled={generating || attemptsRemaining <= 0}
+                      className="rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {generating ? "Generating..." : "Generate 2 options"}
+                    </button>
+                  </div>
+                </section>
+
+                {generatedOptions.length > 0 && (
+                  <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                    <h3 className="text-lg font-semibold text-white">Generated Options</h3>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {generatedOptions.map((option, index) => (
+                        <div key={option.storagePath} className={`group relative overflow-hidden rounded-xl border bg-white/[0.03] ${
+                          selectedArtwork?.storagePath === option.storagePath ? "border-[var(--release-accent)]" : "border-white/12"
+                        }`}>
+                          <button type="button" onClick={() => setSelectedArtwork(option)} className="block w-full">
+                            <img src={option.signedUrl} alt={`Generated album art option ${index + 1}`} className="aspect-square w-full object-cover" />
+                          </button>
+                          <a
+                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `album-art-option-${index + 1}.webp`)}
+                            className="absolute right-3 top-3 rounded-lg border border-white/20 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-white opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
+                          >
+                            Download
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Complete saves the selected artwork and marks this task Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={handleClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => selectedArtwork && onComplete(promptText, selectedArtwork.storagePath, tempStoragePaths)}
+                disabled={saving || generating || !selectedArtwork}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Complete
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function BannersModal({
+  task,
+  release,
+  saving,
+  generating,
+  errorMessage,
+  successMessage,
+  onClose,
+  onLoadSignedUrl,
+  onUpload,
+  onGenerate,
+  onComplete,
+}: {
+  task: ReleaseTask
+  release: ReleaseProject
+  saving: boolean
+  generating: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: (tempStoragePaths: string[]) => void
+  onLoadSignedUrl: (storagePath: string) => Promise<string | null>
+  onUpload: (file: File, promptText: string) => Promise<BannerOption | null>
+  onGenerate: (promptText: string, selectedChips: string[]) => Promise<BannerGenerationResult>
+  onComplete: (promptText: string, selectedStoragePath: string, tempStoragePaths: string[]) => void
+}) {
+  const [mode, setMode] = useState<"upload" | "generate">("generate")
+  const [promptText, setPromptText] = useState(task.user_input ?? "")
+  const [selectedChips, setSelectedChips] = useState<string[]>(() => (
+    BANNER_CHIPS.filter((chip) => (task.user_input ?? "").includes(chip))
+  ))
+  const [selectedBanner, setSelectedBanner] = useState<BannerOption | null>(null)
+  const [generatedOptions, setGeneratedOptions] = useState<BannerOption[]>([])
+  const [currentBannerUrl, setCurrentBannerUrl] = useState<string | null>(null)
+  const [attemptsRemaining, setAttemptsRemaining] = useState(() => getGenerationAttemptsRemaining(task.generation_attempt_log))
+
+  useEffect(() => {
+    let active = true
+
+    if (!task.ai_output) return
+
+    onLoadSignedUrl(task.ai_output).then((signedUrl) => {
+      if (!active) return
+
+      setCurrentBannerUrl(signedUrl)
+      if (signedUrl) {
+        setSelectedBanner({
+          storagePath: task.ai_output ?? "",
+          signedUrl,
+        })
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [onLoadSignedUrl, task.ai_output])
+
+  const tempStoragePaths = generatedOptions.map((option) => option.storagePath)
+
+  const toggleChip = (chip: string) => {
+    const alreadySelected = selectedChips.includes(chip)
+    let nextSelected = alreadySelected
+      ? selectedChips.filter((selectedChip) => selectedChip !== chip)
+      : [...selectedChips, chip]
+
+    if (chip === "No text, visual only" && !alreadySelected) {
+      nextSelected = nextSelected.filter((selectedChip) => !selectedChip.startsWith("Must include"))
+    }
+
+    setSelectedChips(nextSelected)
+    setPromptText((current) => alreadySelected
+      ? removeChipFromPrompt(current, chip)
+      : appendChipToPrompt(current, chip)
+    )
+  }
+
+  const handleGenerate = async () => {
+    const result = await onGenerate(promptText, selectedChips)
+    const options = result.options
+
+    if (result.attemptsRemaining !== null) {
+      setAttemptsRemaining(result.attemptsRemaining)
+    }
+
+    if (options.length > 0) {
+      setGeneratedOptions((current) => [...current, ...options].slice(-10))
+      setSelectedBanner(options[0])
+    }
+  }
+
+  const handleUpload = async (file: File | null) => {
+    if (!file) return
+
+    const uploadedBanner = await onUpload(file, promptText)
+
+    if (uploadedBanner) {
+      setCurrentBannerUrl(uploadedBanner.signedUrl)
+      setSelectedBanner(uploadedBanner)
+    }
+  }
+
+  const handleClose = () => {
+    onClose(tempStoragePaths)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(94vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Release Banners</h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            {currentBannerUrl && (
+              <section className="mb-5 rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <h3 className="text-lg font-semibold text-white">Selected Banner</h3>
+                <div className="mt-4 flex flex-col gap-4">
+                  <img
+                    src={currentBannerUrl}
+                    alt={`${release.title} release banner`}
+                    className="aspect-video w-full max-w-3xl rounded-xl border border-white/12 object-cover shadow-[0_18px_45px_rgba(0,0,0,0.35)]"
+                  />
+                  <div className="max-w-3xl">
+                    <p className="text-sm leading-6 text-slate-300">
+                      This is the current selected banner. You can upload a replacement or generate new options below.
+                    </p>
+                    <a
+                      href={buildArtworkDownloadUrl(release.id, selectedBanner?.storagePath ?? task.ai_output, `${release.slug || release.title}-banner.webp`)}
+                      className="mt-4 inline-flex rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+                    >
+                      Download banner
+                    </a>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <div className="mb-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setMode("upload")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  mode === "upload"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Upload your own banner
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("generate")}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  mode === "generate"
+                    ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)]"
+                    : "border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.07]"
+                }`}
+              >
+                Generate new banner
+              </button>
+            </div>
+
+            {mode === "upload" && (
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <h3 className="text-lg font-semibold text-white">Upload your own banner</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-300">Upload a wide PNG, JPEG, or WebP banner.</p>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={saving}
+                  onChange={(event) => handleUpload(event.target.files?.[0] ?? null)}
+                  className="mt-4 block w-full rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-200 file:mr-4 file:rounded-lg file:border-0 file:bg-[var(--release-accent)] file:px-3 file:py-2 file:text-sm file:font-semibold file:text-slate-950"
+                />
+              </section>
+            )}
+
+            {mode === "generate" && (
+              <div className="space-y-5">
+                <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                  <h3 className="text-lg font-semibold text-white">Do you have an idea for the release banner?</h3>
+                  <div className="mt-4 grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+                    <div className="flex max-h-80 flex-col gap-2 overflow-y-auto rounded-xl border border-white/10 bg-white/[0.025] p-3 lg:h-80">
+                      {BANNER_CHIPS.map((chip) => {
+                        const selected = selectedChips.includes(chip)
+
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => toggleChip(chip)}
+                            className={`w-full rounded-xl border px-3 py-2 text-left text-sm leading-5 transition ${
+                              selected
+                                ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/14 text-white shadow-[0_0_22px_color-mix(in_srgb,var(--release-accent)_18%,transparent)]"
+                                : "border-white/12 bg-white/[0.04] text-slate-200 hover:border-[var(--release-accent)]/50 hover:bg-[color:var(--release-accent)]/10 hover:text-white"
+                            }`}
+                          >
+                            {chip}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <textarea
+                      value={promptText}
+                      onChange={(event) => setPromptText(event.target.value)}
+                      className="h-80 resize-none overflow-y-auto rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                      placeholder="Share your idea or skip if you want it to be built based on your release, artwork, and artist branding"
+                    />
+                  </div>
+                  <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                    <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+                      {attemptsRemaining}/5 generations left today
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleGenerate}
+                      disabled={generating || attemptsRemaining <= 0}
+                      className="rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {generating ? "Generating..." : "Generate 2 options"}
+                    </button>
+                  </div>
+                </section>
+
+                {generatedOptions.length > 0 && (
+                  <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                    <h3 className="text-lg font-semibold text-white">Generated Options</h3>
+                    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                      {generatedOptions.map((option, index) => (
+                        <div key={option.storagePath} className={`group relative overflow-hidden rounded-xl border bg-white/[0.03] transition ${
+                          selectedBanner?.storagePath === option.storagePath
+                            ? "border-[var(--release-accent)] ring-4 ring-[var(--release-accent)]/45 shadow-[0_0_38px_color-mix(in_srgb,var(--release-accent)_26%,transparent)]"
+                            : "border-white/12 hover:border-white/25"
+                        }`}>
+                          <button type="button" onClick={() => setSelectedBanner(option)} className="block w-full">
+                            <img src={option.signedUrl} alt={`Generated banner option ${index + 1}`} className="aspect-video w-full object-cover" />
+                          </button>
+                          {selectedBanner?.storagePath === option.storagePath && (
+                            <span className="absolute left-3 top-3 rounded-full border border-[var(--release-accent)]/50 bg-slate-950/85 px-3 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--release-accent)] shadow-lg backdrop-blur">
+                              Selected
+                            </span>
+                          )}
+                          <a
+                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `release-banner-option-${index + 1}.webp`)}
+                            className="absolute right-3 top-3 rounded-lg border border-white/20 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-white opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
+                          >
+                            Download
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Complete saves the selected banner and marks this task Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={handleClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => selectedBanner && onComplete(promptText, selectedBanner.storagePath, tempStoragePaths)}
+                disabled={saving || generating || !selectedBanner}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Complete
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function AudienceProfileModal({
+  task,
+  saving,
+  generating,
+  errorMessage,
+  successMessage,
+  onClose,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  saving: boolean
+  generating: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onSave: (profile: AudienceProfile) => Promise<ReleaseTask | null>
+  onComplete: (profile: AudienceProfile) => void
+}) {
+  const [profile, setProfile] = useState<AudienceProfile>(() => parseAudienceProfile(task.ai_output))
+
+  const updateField = (field: keyof AudienceProfile, value: string | string[]) => {
+    setProfile((current) => ({
+      ...current,
+      [field]: value,
+    }))
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,920px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Audience Profile</h2>
+                <p className="mt-1 text-sm text-slate-400">People most likely to connect with this release.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+            {generating && <StatusPanel>Generating audience profile...</StatusPanel>}
+
+            <section className="rounded-2xl border border-[var(--release-accent)]/20 bg-[color:var(--release-accent)]/8 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <label className="block min-w-0 flex-1">
+                  <span className="flex items-center gap-3">
+                    <AudienceSectionIcon icon={<Target className="h-6 w-6" aria-hidden="true" />} />
+                    <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--release-accent)]">Audience Summary</span>
+                  </span>
+                  <textarea
+                    value={profile.audience_summary}
+                    onChange={(event) => updateField("audience_summary", event.target.value)}
+                    rows={4}
+                    className="mt-3 w-full resize-y rounded-xl border border-white/12 bg-slate-950/60 px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                    placeholder="Audience summary will appear here."
+                  />
+                </label>
+                <label className="w-full rounded-2xl border border-[var(--release-accent)]/30 bg-slate-950/70 p-4 lg:w-56">
+                  <span className="flex items-center justify-center gap-3">
+                    <AudienceSectionIcon icon={<Users className="h-6 w-6" aria-hidden="true" />} />
+                    <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Age Range</span>
+                  </span>
+                  <input
+                    value={profile.age_range}
+                    onChange={(event) => updateField("age_range", event.target.value)}
+                    className="mt-3 w-full rounded-full border border-[var(--release-accent)]/35 bg-[color:var(--release-accent)]/10 px-4 py-2 text-center text-sm font-semibold text-white outline-none transition placeholder:text-slate-500 focus:border-[var(--release-accent)]"
+                    placeholder="18-34"
+                  />
+                </label>
+              </div>
+            </section>
+
+            <div className="mt-5 grid gap-5 lg:grid-cols-2">
+              <AudienceChipSection icon={<Brain className="h-6 w-6" aria-hidden="true" />} title="Listener Personality" items={profile.listener_personality} onChange={(items) => updateField("listener_personality", items)} />
+              <AudienceChipSection icon={<Sparkles className="h-6 w-6" aria-hidden="true" />} title="Listener Interests" items={profile.listener_interests} onChange={(items) => updateField("listener_interests", items)} />
+              <AudienceChipSection icon={<Heart className="h-6 w-6" aria-hidden="true" />} title="Listener Values" items={profile.listener_values} onChange={(items) => updateField("listener_values", items)} />
+              <AudienceChipSection icon={<Smile className="h-6 w-6" aria-hidden="true" />} title="Listener Emotions" items={profile.listener_emotions} onChange={(items) => updateField("listener_emotions", items)} />
+              <AudienceChipSection icon={<Activity className="h-6 w-6" aria-hidden="true" />} title="Activities" items={profile.activities} onChange={(items) => updateField("activities", items)} />
+              <AudienceChipSection icon={<Music className="h-6 w-6" aria-hidden="true" />} title="Similar Artists" items={profile.similar_artists} onChange={(items) => updateField("similar_artists", items)} />
+              <AudienceChipSection icon={<ListChecks className="h-6 w-6" aria-hidden="true" />} title="Playlist Categories" items={profile.playlist_categories} onChange={(items) => updateField("playlist_categories", items)} />
+              <AudienceChipSection icon={<Search className="h-6 w-6" aria-hidden="true" />} title="Playlist Keywords" items={profile.playlist_keywords} onChange={(items) => updateField("playlist_keywords", items)} />
+              <AudienceCardListSection icon={<Headphones className="h-6 w-6" aria-hidden="true" />} title="Listening Situations" items={profile.listening_situations} onChange={(items) => updateField("listening_situations", items)} />
+              <AudienceCardListSection icon={<Megaphone className="h-6 w-6" aria-hidden="true" />} title="Social Content Angles" items={profile.social_content_angles} onChange={(items) => updateField("social_content_angles", items)} />
+            </div>
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Save keeps this profile editable. Complete saves it and marks the task Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onSave(profile)}
+                disabled={saving || generating}
+                className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(profile)}
+                disabled={saving || generating}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Complete
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function AudienceSectionIcon({ icon }: { icon: ReactNode }) {
+  return (
+    <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--release-accent)]/30 bg-[color:var(--release-accent)]/12 text-[var(--release-accent)] shadow-[0_0_24px_color-mix(in_srgb,var(--release-accent)_16%,transparent)]">
+      {icon}
+    </span>
+  )
+}
+
+function AudienceChipSection({ icon, title, items, onChange }: { icon: ReactNode; title: string; items: string[]; onChange: (items: string[]) => void }) {
+  const updateItem = (index: number, value: string) => {
+    onChange(items.map((item, itemIndex) => itemIndex === index ? value : item))
+  }
+
+  const removeItem = (index: number) => {
+    onChange(items.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  const addItem = () => {
+    onChange([...items, ""])
+  }
+
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <AudienceSectionIcon icon={icon} />
+          <h3 className="text-lg font-semibold text-white">{title}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={addItem}
+          className="rounded-lg border border-[var(--release-accent)]/35 bg-[color:var(--release-accent)]/10 px-3 py-1.5 text-xs font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+        >
+          Add
+        </button>
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {items.length === 0 && <p className="text-sm text-slate-500">No items yet.</p>}
+        {items.map((item, index) => (
+          <span key={`${title}-${index}`} className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--release-accent)]/28 bg-[color:var(--release-accent)]/10 px-3 py-2">
+            <input
+              value={item}
+              onChange={(event) => updateItem(index, event.target.value)}
+              className="min-w-0 bg-transparent text-sm font-medium text-slate-100 outline-none placeholder:text-slate-500"
+              placeholder="Add detail"
+            />
+            <button
+              type="button"
+              onClick={() => removeItem(index)}
+              className="text-xs font-semibold text-slate-400 transition hover:text-white"
+              aria-label={`Remove ${item || "item"}`}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function AudienceCardListSection({ icon, title, items, onChange }: { icon: ReactNode; title: string; items: string[]; onChange: (items: string[]) => void }) {
+  const updateItem = (index: number, value: string) => {
+    onChange(items.map((item, itemIndex) => itemIndex === index ? value : item))
+  }
+
+  const removeItem = (index: number) => {
+    onChange(items.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  const addItem = () => {
+    onChange([...items, ""])
+  }
+
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <AudienceSectionIcon icon={icon} />
+          <h3 className="text-lg font-semibold text-white">{title}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={addItem}
+          className="rounded-lg border border-[var(--release-accent)]/35 bg-[color:var(--release-accent)]/10 px-3 py-1.5 text-xs font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+        >
+          Add
+        </button>
+      </div>
+      <div className="mt-4 space-y-3">
+        {items.length === 0 && <p className="text-sm text-slate-500">No items yet.</p>}
+        {items.map((item, index) => (
+          <div key={`${title}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+            <div className="flex items-start gap-3">
+              <textarea
+                value={item}
+                onChange={(event) => updateItem(index, event.target.value)}
+                rows={2}
+                className="min-h-16 flex-1 resize-y bg-transparent text-sm leading-6 text-white outline-none placeholder:text-slate-600"
+                placeholder="Add audience insight"
+              />
+              <button
+                type="button"
+                onClick={() => removeItem(index)}
+                className="rounded-md border border-white/12 px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function SpotifyEditorialPitchModal({
+  task,
+  trackAnalysis,
+  saving,
+  generating,
+  errorMessage,
+  successMessage,
+  onClose,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  trackAnalysis: TrackAnalysis | null
+  saving: boolean
+  generating: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onSave: (pitch: SpotifyEditorialPitch) => Promise<ReleaseTask | null>
+  onComplete: (pitch: SpotifyEditorialPitch) => void
+}) {
+  const [pitch, setPitch] = useState<SpotifyEditorialPitch>(() => parseSpotifyEditorialPitch(task.ai_output))
+  const [copied, setCopied] = useState(false)
+  const playlists = getPlaylistMatches(trackAnalysis?.playlist_matches)
+  const characterCount = pitch.pitch_text.length
+  const overLimit = characterCount > 500
+  const approachingLimit = characterCount >= 450 && !overLimit
+
+  const updatePitchText = (value: string) => {
+    setPitch((current) => ({
+      ...current,
+      pitch_text: value,
+    }))
+  }
+
+  const copyPitch = async () => {
+    if (!pitch.pitch_text.trim()) return
+
+    await navigator.clipboard.writeText(pitch.pitch_text)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,940px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Playlist Pitching</h2>
+                <p className="mt-1 text-sm text-slate-400">Prepare your Spotify editorial pitch and review independent playlist opportunities.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+            {generating && <StatusPanel>Generating Spotify editorial pitch...</StatusPanel>}
+
+            <div className="space-y-5">
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <div className="flex items-start gap-4">
+                  <AudienceSectionIcon icon={<Headphones className="h-6 w-6" aria-hidden="true" />} />
+                  <div>
+                    <h3 className="text-xl font-semibold text-white">Spotify Editorial Pitch</h3>
+                    <p className="mt-2 text-sm leading-6 text-slate-300">
+                      Pitch your unreleased track directly to Spotify’s editorial team. Spotify recommends submitting your pitch at least 7 days before release.
+                    </p>
+                    <p className="mt-2 text-sm leading-6 text-slate-400">
+                      Open Spotify for Artists, navigate to the Music tab, select this release, and click ‘Pitch a Song’. Use the recommendations below when completing Spotify’s editorial pitching form.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  <ReadOnlyPitchField label="Hometown" value={pitch.hometown} />
+                  <ReadOnlyPitchField label="Currently Based" value={pitch.currently_based} />
+                  <ReadOnlyPitchField label="Genres" value={pitch.genres.join(", ")} />
+                  <ReadOnlyPitchField label="Music Cultures" value={pitch.music_cultures.join(", ")} />
+                  <ReadOnlyPitchField label="Moods" value={pitch.moods.join(", ")} />
+                  <ReadOnlyPitchField label="Song Styles" value={pitch.song_styles.join(", ")} />
+                </div>
+
+                <div className="mt-5 rounded-2xl border border-[var(--release-accent)]/20 bg-white/[0.035] p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h4 className="text-lg font-semibold text-white">Pitch Text</h4>
+                      <p className="mt-1 text-sm text-slate-400">This is the only editable Spotify editorial field.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={copyPitch}
+                      disabled={!pitch.pitch_text.trim()}
+                      className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {copied ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <textarea
+                    value={pitch.pitch_text}
+                    onChange={(event) => updatePitchText(event.target.value)}
+                    rows={8}
+                    className={`mt-4 w-full resize-y rounded-xl border bg-slate-950/70 px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 ${
+                      overLimit
+                        ? "border-red-400/70 focus:border-red-300"
+                        : approachingLimit
+                          ? "border-amber-300/70 focus:border-amber-200"
+                          : "border-white/12 focus:border-[var(--release-accent)]"
+                    }`}
+                    placeholder="Spotify editorial pitch will appear here."
+                  />
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className={`text-sm ${
+                      overLimit ? "text-red-200" : approachingLimit ? "text-amber-200" : "text-slate-400"
+                    }`}>
+                      {characterCount} / 500 characters
+                    </p>
+                    {approachingLimit && <p className="text-sm text-amber-200">You are approaching Spotify’s 500-character limit.</p>}
+                    {overLimit && <p className="text-sm text-red-200">This exceeds Spotify’s 500-character limit. Trim before submitting.</p>}
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <div className="flex items-start gap-4">
+                  <AudienceSectionIcon icon={<ListChecks className="h-6 w-6" aria-hidden="true" />} />
+                  <div>
+                    <h3 className="text-xl font-semibold text-white">Playlist Outreach Opportunities</h3>
+                    <p className="mt-2 text-sm leading-6 text-slate-300">
+                      In addition to Spotify editorial pitching, consider reaching out to independent playlist curators. Review playlist descriptions for contact details and submission instructions.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 grid gap-3 lg:grid-cols-2">
+                  {playlists.length === 0 && (
+                    <p className="rounded-xl border border-white/10 bg-white/[0.035] px-4 py-4 text-sm text-slate-400">
+                      No playlist recommendations available for this release.
+                    </p>
+                  )}
+                  {playlists.map((playlist, index) => (
+                    <a
+                      key={`${playlist.url ?? playlist.name ?? "playlist"}-${index}`}
+                      href={playlist.url ?? "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-disabled={!playlist.url}
+                      className={`rounded-xl border border-white/10 bg-white/[0.035] p-4 transition hover:border-[var(--release-accent)]/45 hover:bg-white/[0.06] ${
+                        playlist.url ? "" : "pointer-events-none opacity-70"
+                      }`}
+                    >
+                      <h4 className="font-semibold text-white">{playlist.name || "Untitled playlist"}</h4>
+                      {playlist.description && <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-300">{playlist.description}</p>}
+                      {playlist.url && <p className="mt-3 break-all text-xs font-semibold text-[var(--release-accent)]">{playlist.url}</p>}
+                    </a>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Save keeps this pitch editable. Complete saves it and marks the task Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onSave(pitch)}
+                disabled={saving || generating}
+                className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(pitch)}
+                disabled={saving || generating}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Complete
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function ReadOnlyPitchField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+      <p className="mt-2 text-sm font-semibold text-slate-100">{value || "No recommendation"}</p>
+    </div>
+  )
+}
+
+function SongDescriptionModal({
+  task,
+  saving,
+  generating,
+  errorMessage,
+  successMessage,
+  onClose,
+  onGenerate,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  saving: boolean
+  generating: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onGenerate: (currentText?: string, styleInstruction?: string) => Promise<string | null>
+  onSave: (description: string) => Promise<ReleaseTask | null>
+  onComplete: (description: string) => void
+}) {
+  const initialDescription = firstNonEmptyText(task.user_input, task.ai_output)
+  const [description, setDescription] = useState(initialDescription)
+  const [copied, setCopied] = useState(false)
+  const requestedInitialGeneration = useRef(false)
+
+  useEffect(() => {
+    if (description.trim() || requestedInitialGeneration.current) return
+
+    requestedInitialGeneration.current = true
+    onGenerate().then((generatedDescription) => {
+      if (generatedDescription) {
+        setDescription(generatedDescription)
+      }
+    })
+  }, [description, onGenerate])
+
+  const reviseDescription = async (styleInstruction: string) => {
+    const revisedDescription = await onGenerate(description, styleInstruction)
+
+    if (revisedDescription) {
+      setDescription(revisedDescription)
+    }
+  }
+
+  const copyDescription = async () => {
+    if (!description) return
+
+    await navigator.clipboard.writeText(description)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-4xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,820px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Song Description</h2>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h3 className="text-lg font-semibold text-white">Generated Description</h3>
+                <button
+                  type="button"
+                  onClick={copyDescription}
+                  disabled={!description}
+                  className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <textarea
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                rows={10}
+                className="mt-4 w-full resize-y rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                placeholder={generating ? "Generating song description..." : "Song description will appear here."}
+              />
+              {generating && <p className="mt-3 text-sm text-slate-400">Working on the description...</p>}
+
+              <div className="mt-5">
+                <p className="text-sm font-semibold text-slate-300">Make it ...</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {SONG_DESCRIPTION_STYLE_OPTIONS.map((option) => (
+                    <button
+                      key={option.label}
+                      type="button"
+                      onClick={() => reviseDescription(option.instruction)}
+                      disabled={generating || !description.trim()}
+                      className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:border-[var(--release-accent)]/50 hover:bg-[color:var(--release-accent)]/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Save keeps this task open. Completed saves and marks it Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onSave(description)}
+                disabled={saving || generating}
+                className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(description)}
+                disabled={saving || generating}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Completed
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function TrackStoryModal({
+  task,
+  artistPerspective,
+  saving,
+  refining,
+  errorMessage,
+  successMessage,
+  onClose,
+  onRefine,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  artistPerspective: ArtistPerspective
+  saving: boolean
+  refining: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onRefine: (rawText: string) => Promise<string | null>
+  onSave: (userInput: string, aiOutput: string) => Promise<ReleaseTask | null>
+  onComplete: (userInput: string, aiOutput: string) => void
+}) {
+  const [userInput, setUserInput] = useState(task.user_input ?? "")
+  const [aiOutput, setAiOutput] = useState(task.ai_output ?? "")
+  const [selectedPrompts, setSelectedPrompts] = useState<string[]>([])
+  const [copied, setCopied] = useState(false)
+  const prompts = artistPerspective === "band" ? BAND_TRACK_STORY_PROMPTS : SOLO_TRACK_STORY_PROMPTS
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setUserInput(task.user_input ?? "")
+      setAiOutput(task.ai_output ?? "")
+      setSelectedPrompts(prompts.filter((prompt) => (task.user_input ?? "").includes(prompt)))
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [prompts, task])
+
+  const appendPrompt = (prompt: string) => {
+    const nextPrompt = `${prompt} `
+    setUserInput((current) => current.trim().length > 0 ? `${current}\n\n${nextPrompt}` : nextPrompt)
+    setSelectedPrompts((current) => current.includes(prompt) ? current : [...current, prompt])
+  }
+
+  const handleRefine = async () => {
+    const refinedStory = await onRefine(userInput)
+
+    if (refinedStory) {
+      setAiOutput(refinedStory)
+    }
+  }
+
+  const copyRefinedStory = async () => {
+    if (!aiOutput) return
+
+    await navigator.clipboard.writeText(aiOutput)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-5xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,920px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 text-2xl font-semibold text-white">Track Story</h2>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+
+            <div className="space-y-5">
+              <div className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-stretch">
+                <section className="flex rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)] lg:h-[560px] lg:min-h-0 lg:flex-col">
+                  <h3 className="text-lg font-semibold text-white">Prompt Chips</h3>
+                  <div className="mt-4 flex max-h-72 flex-col gap-2 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1">
+                    {prompts.map((prompt) => {
+                      const selected = selectedPrompts.includes(prompt) || userInput.includes(prompt)
+
+                      return (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => appendPrompt(prompt)}
+                          className={`w-full rounded-xl border px-3 py-2 text-left text-sm leading-5 transition ${
+                            selected
+                              ? "border-[var(--release-accent)]/70 bg-[color:var(--release-accent)]/14 text-white shadow-[0_0_22px_color-mix(in_srgb,var(--release-accent)_18%,transparent)]"
+                              : "border-white/12 bg-white/[0.04] text-slate-200 hover:border-[var(--release-accent)]/50 hover:bg-[color:var(--release-accent)]/10 hover:text-white"
+                          }`}
+                        >
+                          {prompt}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+
+                <section className="flex rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)] lg:h-[560px] lg:min-h-0 lg:flex-col">
+                  <label className="flex min-h-0 flex-1 flex-col">
+                    <span className="text-lg font-semibold text-white">Artist Notes</span>
+                    <textarea
+                      value={userInput}
+                      onChange={(event) => setUserInput(event.target.value)}
+                      className="mt-4 min-h-[360px] flex-1 resize-none overflow-y-auto rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)] lg:min-h-0"
+                      placeholder="Write the story behind this track..."
+                    />
+                  </label>
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleRefine}
+                      disabled={refining || !userInput.trim()}
+                      className="rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {refining ? "Refining..." : "Proofread & Refine"}
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-lg font-semibold text-white">Refined Story</h3>
+                  <button
+                    type="button"
+                    onClick={copyRefinedStory}
+                    disabled={!aiOutput}
+                    className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {copied ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <textarea
+                  value={aiOutput}
+                  onChange={(event) => setAiOutput(event.target.value)}
+                  rows={9}
+                  className="mt-4 w-full resize-y rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                  placeholder="Refined story will appear here."
+                />
+              </section>
+            </div>
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Save keeps the task open. Complete saves the latest version and marks it Done.</p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onSave(userInput, aiOutput)}
+                disabled={saving || refining}
+                className="rounded-lg bg-[var(--release-accent)] px-4 py-2 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(userInput, aiOutput)}
+                disabled={saving || refining}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Complete
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function ModalSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
+      <h3 className="text-lg font-semibold text-white">{title}</h3>
+      <div className="mt-4 space-y-3">{children}</div>
+    </section>
+  )
+}
+
+function StatusPanel({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "error" | "success" }) {
+  const toneClass = tone === "error"
+    ? "border-red-400/30 bg-red-500/10 text-red-200"
+    : tone === "success"
+      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+      : "border-white/12 bg-white/[0.04] text-slate-300"
+
+  return <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${toneClass}`}>{children}</div>
+}
+
+function EditableField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="block">
+      <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</span>
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-2 w-full rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+        placeholder="Not analyzed yet"
+      />
+    </label>
+  )
+}
+
+function CopyableTextarea({
+  label,
+  value,
+  copied,
+  onCopy,
+  onChange,
+  readOnly = false,
+  minRows = 2,
+}: {
+  label: string
+  value: string
+  copied: boolean
+  onCopy: () => void
+  onChange?: (value: string) => void
+  readOnly?: boolean
+  minRows?: number
+}) {
+  return (
+    <label className="block">
+      <span className="flex items-center justify-between gap-3">
+        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</span>
+        <button
+          type="button"
+          onClick={onCopy}
+          disabled={!value}
+          className="rounded-md border border-white/12 px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </span>
+      <textarea
+        value={value}
+        readOnly={readOnly}
+        rows={minRows}
+        onChange={(event) => onChange?.(event.target.value)}
+        className="mt-2 w-full resize-y rounded-lg border border-white/12 bg-white/[0.04] px-3 py-2 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)] read-only:text-slate-300"
+        placeholder="Not analyzed yet"
+      />
+    </label>
+  )
+}
+
+function JsonBlock({ title, value }: { title: string; value: Json | null }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-white/10 bg-black/25 p-4">
+      <h4 className="text-sm font-semibold text-white">{title}</h4>
+      <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-slate-300">
+        {value ? JSON.stringify(value, null, 2) : "No data stored."}
+      </pre>
+    </div>
+  )
+}
+
+function ReleaseTimeline({
+  tasks,
+  loading,
+  errorMessage,
+  actionMessage,
+  updatingTaskId,
+  onTaskToggle,
+}: {
+  tasks: ReleaseTask[]
+  loading: boolean
+  errorMessage: string
+  actionMessage: string
+  updatingTaskId: string | null
+  onTaskToggle: (task: ReleaseTask) => void
+}) {
+  const timelineItems = useMemo(() => buildTimelineItems(tasks), [tasks])
+  const taskByCode = useMemo(() => buildTaskCodeMap(tasks), [tasks])
+
+  return (
+    <section className="relative mx-auto mt-10 min-h-[760px] max-w-5xl pb-16">
+      <div className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-gradient-to-b from-transparent via-white/25 to-transparent" />
+      <div className="absolute left-1/2 top-0 h-full w-8 -translate-x-1/2 bg-[radial-gradient(circle,color-mix(in_srgb,var(--release-primary)_18%,transparent)_0%,transparent_65%)] opacity-60" />
+
+      <div className="relative pt-4">
+        {loading && (
+          <div className="mx-auto max-w-md rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-center text-sm text-slate-300">
+            Loading timeline tasks...
+          </div>
+        )}
+
+        {!loading && errorMessage && (
+          <div className="mx-auto max-w-md rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-200">
+            {errorMessage}
+          </div>
+        )}
+
+        {!loading && !errorMessage && actionMessage && (
+          <div className="mx-auto mb-6 max-w-md rounded-xl border border-[var(--release-accent)]/30 bg-[color:var(--release-accent)]/10 px-4 py-3 text-center text-sm text-slate-100">
+            {actionMessage}
+          </div>
+        )}
+
+        {!loading && !errorMessage && timelineItems.length === 0 && (
+          <div className="mx-auto max-w-md rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-center text-sm text-slate-300">
+            No timeline tasks yet.
+          </div>
+        )}
+
+        {!loading && !errorMessage && timelineItems.length > 0 && (
+          <div className="space-y-8">
+            {timelineItems.map((item) => (
+              item.type === "milestone" ? (
+                <div key={item.key} className="relative grid grid-cols-[minmax(0,1fr)_128px_minmax(0,1fr)] items-center gap-3 sm:gap-6">
+                  <div className="col-start-2 flex justify-center">
+                    <TimelineMilestoneMarker
+                      milestoneNumber={item.milestoneNumber}
+                      milestoneName={item.milestoneName}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <TimelineTaskRow
+                  key={item.key}
+                  item={item}
+                  taskByCode={taskByCode}
+                  updatingTaskId={updatingTaskId}
+                  onTaskToggle={onTaskToggle}
+                />
+              )
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function TimelineTaskRow({
+  item,
+  taskByCode,
+  updatingTaskId,
+  onTaskToggle,
+}: {
+  item: Extract<TimelineItem, { type: "task-row" }>
+  taskByCode: Map<string, ReleaseTask>
+  updatingTaskId: string | null
+  onTaskToggle: (task: ReleaseTask) => void
+}) {
+  const { leftTask, rightTask, leftDate, rightDate } = item
+  const leftDependency = leftTask ? getTaskDependencyState(leftTask, taskByCode) : null
+  const rightDependency = rightTask ? getTaskDependencyState(rightTask, taskByCode) : null
+
+  return (
+    <div className="relative grid min-h-28 grid-cols-[minmax(0,1fr)_104px_minmax(0,1fr)] items-start gap-3 sm:gap-6">
+      <div className="hidden sm:col-start-1 sm:block">
+        {leftTask && (
+          <ReleaseTaskCard
+            task={leftTask}
+            updating={updatingTaskId === leftTask.id}
+            lockedByDependency={leftDependency?.locked ?? false}
+            dependencyTitle={leftDependency?.dependencyTitle ?? null}
+            onToggle={() => onTaskToggle(leftTask)}
+          />
+        )}
+      </div>
+
+      <div className="col-start-2 hidden flex-col items-center gap-3 pt-1 sm:flex">
+        <div className="h-2 w-2 rounded-full bg-white/25" />
+        {leftDate && <TimelineDateMarker date={leftDate} />}
+        {rightDate && rightDate !== leftDate && <TimelineDateMarker date={rightDate} />}
+      </div>
+
+      <div className="hidden sm:col-start-3 sm:block">
+        {rightTask && (
+          <ReleaseTaskCard
+            task={rightTask}
+            updating={updatingTaskId === rightTask.id}
+            lockedByDependency={rightDependency?.locked ?? false}
+            dependencyTitle={rightDependency?.dependencyTitle ?? null}
+            onToggle={() => onTaskToggle(rightTask)}
+          />
+        )}
+      </div>
+
+      <div className="col-span-3 space-y-3 sm:hidden">
+        {leftTask && (
+          <>
+            {leftDate && <div className="flex justify-center"><TimelineDateMarker date={leftDate} /></div>}
+            <ReleaseTaskCard
+              task={leftTask}
+              updating={updatingTaskId === leftTask.id}
+              lockedByDependency={leftDependency?.locked ?? false}
+              dependencyTitle={leftDependency?.dependencyTitle ?? null}
+              onToggle={() => onTaskToggle(leftTask)}
+            />
+          </>
+        )}
+        {rightTask && (
+          <>
+            {rightDate && <div className="flex justify-center"><TimelineDateMarker date={rightDate} /></div>}
+            <ReleaseTaskCard
+              task={rightTask}
+              updating={updatingTaskId === rightTask.id}
+              lockedByDependency={rightDependency?.locked ?? false}
+              dependencyTitle={rightDependency?.dependencyTitle ?? null}
+              onToggle={() => onTaskToggle(rightTask)}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TimelineMilestoneMarker({
+  milestoneNumber,
+  milestoneName,
+}: {
+  milestoneNumber: number | null
+  milestoneName: string | null
+}) {
+  const label = milestoneNumber
+    ? `${milestoneNumber}. ${milestoneName || "Release Tasks"}`
+    : milestoneName || "Release Tasks"
+
+  return (
+    <div className="flex h-28 w-28 items-center justify-center rounded-full border border-[var(--release-accent)]/70 bg-slate-950 px-3 text-center text-sm font-semibold leading-tight text-white shadow-[0_18px_45px_rgba(0,0,0,0.38),0_0_28px_color-mix(in_srgb,var(--release-accent)_22%,transparent)]">
+      {label}
+    </div>
+  )
+}
+
+function TimelineDateMarker({ date }: { date: string }) {
+  return (
+    <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-slate-950 px-2 text-center text-[11px] font-semibold leading-tight text-slate-100 shadow-[0_12px_30px_rgba(0,0,0,0.32)]">
+      {formatTimelineCompletionDate(date)}
+    </div>
+  )
+}
+
+function isReviewSongAnalysisTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return task.task_code === "review_song_analysis" ||
+    task.task_code === "review_track_analysis" ||
+    (normalizedTitle.includes("review") && normalizedTitle.includes("analysis"))
+}
+
+function isRetrieveTrackDataTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return task.task_code === "retrieve_track_data" ||
+    (normalizedTitle.includes("retrieve") && normalizedTitle.includes("data"))
+}
+
+function isTrackStoryTask(task: ReleaseTask): boolean {
+  return task.task_code === TRACK_STORY_TASK_CODE
+}
+
+function isSongDescriptionTask(task: ReleaseTask): boolean {
+  return task.task_code === SONG_DESCRIPTION_TASK_CODE
+}
+
+function isAudienceProfileTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return (
+    (task.task_code ? AUDIENCE_PROFILE_TASK_CODES.includes(task.task_code) : false) ||
+    (normalizedTitle.includes("audience") && normalizedTitle.includes("profile"))
+  )
+}
+
+function isPlaylistPitchingTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return (
+    (task.task_code ? PLAYLIST_PITCHING_TASK_CODES.includes(task.task_code) : false) ||
+    (normalizedTitle.includes("spotify") && normalizedTitle.includes("editorial") && normalizedTitle.includes("pitch")) ||
+    (normalizedTitle.includes("playlist") && normalizedTitle.includes("pitch"))
+  )
+}
+
+function isAlbumArtTask(task: ReleaseTask): boolean {
+  return task.task_code === ALBUM_ART_TASK_CODE
+}
+
+function isBannersTask(task: ReleaseTask): boolean {
+  return task.task_code === BANNERS_TASK_CODE
+}
+
+function isSpotifyCanvasTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return (
+    (task.task_code ? SPOTIFY_CANVAS_TASK_CODES.includes(task.task_code) : false) ||
+    (normalizedTitle.includes("spotify") && normalizedTitle.includes("canvas"))
+  )
+}
+
+function isReopenableTask(task: ReleaseTask): boolean {
+  return isTrackStoryTask(task) ||
+    isSongDescriptionTask(task) ||
+    isAudienceProfileTask(task) ||
+    isPlaylistPitchingTask(task) ||
+    isAlbumArtTask(task) ||
+    isBannersTask(task) ||
+    isSpotifyCanvasTask(task) ||
+    isReviewSongAnalysisTask(task)
+}
+
+function getTaskIcon(iconName: string | null | undefined, completed: boolean): ReactNode {
+  if (iconName && iconName in TASK_ICON_MAP) {
+    return TASK_ICON_MAP[iconName]
+  }
+
+  return completed ? COMPLETED_TASK_ICON : DEFAULT_TASK_ICON
+}
+
+function ReleaseTaskCard({
+  task,
+  updating,
+  lockedByDependency = false,
+  dependencyTitle,
+  onToggle,
+}: {
+  task: ReleaseTask
+  updating: boolean
+  lockedByDependency?: boolean
+  dependencyTitle?: string | null
+  onToggle: () => void
+}) {
+  const completed = task.status === "completed"
+  const automatic = task.task_type === "automatic"
+  const triggered = task.task_type === "triggered"
+  const reopenable = isReopenableTask(task)
+  const locked = ((automatic && completed) || (isRetrieveTrackDataTask(task) && completed)) && !reopenable || lockedByDependency
+  const clickable = !locked
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={updating || locked}
+      className={`w-full rounded-xl border p-4 text-left shadow-[0_16px_42px_rgba(0,0,0,0.28)] transition disabled:cursor-default ${
+        triggered && !completed
+          ? "border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 hover:border-[var(--release-accent)]/75"
+          : "border-white/12 bg-slate-950/70 hover:border-white/25"
+      } ${lockedByDependency ? "opacity-55 grayscale cursor-not-allowed hover:border-white/12" : ""} ${clickable && !updating ? "hover:-translate-y-0.5" : ""}`}
+    >
+      <div className="flex items-start gap-3">
+        <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs ${
+          completed
+            ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200"
+            : lockedByDependency
+              ? "border-white/15 bg-white/[0.02] text-slate-600"
+              : "border-white/25 bg-white/[0.03] text-slate-400"
+        }`}>
+          {completed ? "✓" : ""}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
+              completed
+                ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-200"
+                : "border-white/12 bg-white/[0.04] text-[var(--release-accent)]"
+            }`}>
+              {getTaskIcon(task.icon_name, completed)}
+            </span>
+            <h3 className="font-semibold text-white">{task.title}</h3>
+            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] ${
+              completed ? "border-emerald-300/30 text-emerald-200" : "border-white/15 text-slate-300"
+            }`}>
+              {completed ? "Done" : "Not Done"}
+            </span>
+            {triggered && !completed && (
+              <span className="rounded-full border border-[var(--release-accent)]/30 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--release-accent)]">
+                Trigger
+              </span>
+            )}
+          </div>
+          {task.description && <p className="mt-2 text-sm leading-6 text-slate-300">{task.description}</p>}
+          {lockedByDependency && dependencyTitle && (
+            <p className="mt-2 text-xs font-semibold text-slate-400">
+              Complete “{dependencyTitle}” first.
+            </p>
+          )}
+          {updating && <p className="mt-2 text-xs text-slate-400">{triggered ? "Analyzing track..." : "Updating..."}</p>}
+        </div>
+      </div>
+    </button>
+  )
+}
+
+function PlayIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="ml-1 h-7 w-7" fill="currentColor" aria-hidden="true">
+      <path d="M8 5.6v12.8c0 .8.9 1.2 1.5.8l10-6.4c.6-.4.6-1.3 0-1.6l-10-6.4C8.9 4.4 8 4.8 8 5.6Z" />
+    </svg>
+  )
+}
+
+function PauseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor" aria-hidden="true">
+      <path d="M7 5h3.5v14H7V5Zm6.5 0H17v14h-3.5V5Z" />
+    </svg>
+  )
+}
+
+function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-12 w-12 text-[var(--release-accent)]" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M7 2v4" />
+      <path d="M17 2v4" />
+      <path d="M4 9h16" />
+      <path d="M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+    </svg>
+  )
+}
+
+type TimelineItem =
+  | {
+      type: "milestone"
+      key: string
+      milestoneNumber: number | null
+      milestoneName: string | null
+    }
+  | {
+      type: "task-row"
+      key: string
+      leftTask: ReleaseTask | null
+      rightTask: ReleaseTask | null
+      leftDate: string | null
+      rightDate: string | null
+    }
+
+function buildTaskCodeMap(tasks: ReleaseTask[]): Map<string, ReleaseTask> {
+  const taskMap = new Map<string, ReleaseTask>()
+
+  tasks.forEach((task) => {
+    if (task.task_code) {
+      taskMap.set(task.task_code, task)
+    }
+  })
+
+  return taskMap
+}
+
+function getTaskDependencyState(task: ReleaseTask, taskByCode: Map<string, ReleaseTask>): { locked: boolean; dependencyTitle: string | null } {
+  if (!task.depends_on_task_code) {
+    return { locked: false, dependencyTitle: null }
+  }
+
+  const dependencyTask = taskByCode.get(task.depends_on_task_code)
+
+  if (!dependencyTask) {
+    return { locked: false, dependencyTitle: null }
+  }
+
+  return {
+    locked: dependencyTask.status !== "completed",
+    dependencyTitle: dependencyTask.title,
+  }
+}
+
+function buildTimelineItems(tasks: ReleaseTask[]): TimelineItem[] {
+  const milestoneGroups = new Map<string, { milestoneNumber: number | null; milestoneName: string | null; tasks: { task: ReleaseTask; index: number }[] }>()
+
+  tasks.forEach((task, index) => {
+    const milestoneKey = `${task.milestone_number ?? "none"}-${task.milestone_name ?? "Release Tasks"}`
+    const group = milestoneGroups.get(milestoneKey) ?? {
+      milestoneNumber: task.milestone_number,
+      milestoneName: task.milestone_name,
+      tasks: [],
+    }
+
+    milestoneGroups.set(milestoneKey, {
+      ...group,
+      tasks: [...group.tasks, { task, index }],
+    })
+  })
+
+  return Array.from(milestoneGroups.entries()).flatMap(([key, group]) => {
+    const items: TimelineItem[] = [{
+      type: "milestone",
+      key: `milestone-${key}`,
+      milestoneNumber: group.milestoneNumber,
+      milestoneName: group.milestoneName,
+    }]
+
+    const taskGroupsByDate = group.tasks.reduce<{ dueDate: string; tasks: { task: ReleaseTask; index: number }[] }[]>((groups, task) => {
+      const currentGroup = groups[groups.length - 1]
+
+      if (currentGroup?.dueDate === task.task.due_date) {
+        currentGroup.tasks.push(task)
+        return groups
+      }
+
+      return [...groups, { dueDate: task.task.due_date, tasks: [task] }]
+    }, [])
+
+    let singleTaskRowCount = 0
+
+    taskGroupsByDate.forEach((dateGroup, dateGroupIndex) => {
+      for (let index = 0; index < dateGroup.tasks.length; index += 2) {
+        const left = dateGroup.tasks[index] ?? null
+        const right = dateGroup.tasks[index + 1] ?? null
+        const lastRowForDate = index + 2 >= dateGroup.tasks.length
+        const singleTaskRow = Boolean(left && !right)
+        const singleTaskOnRight = singleTaskRow && singleTaskRowCount % 2 === 1
+        const leftTask = singleTaskOnRight ? null : left
+        const rightTask = singleTaskOnRight ? left : right
+        const dateMarkerSide = lastRowForDate
+          ? rightTask
+            ? "right"
+            : "left"
+          : null
+
+        if (singleTaskRow) {
+          singleTaskRowCount += 1
+        }
+
+        items.push({
+          type: "task-row",
+          key: `tasks-${key}-${dateGroupIndex}-${index}`,
+          leftTask: leftTask?.task ?? null,
+          rightTask: rightTask?.task ?? null,
+          leftDate: dateMarkerSide === "left" && leftTask ? leftTask.task.due_date : null,
+          rightDate: dateMarkerSide === "right" && rightTask ? rightTask.task.due_date : null,
+        })
+      }
+    })
+
+    return items
+  })
+}
+
+function formatTimelineCompletionDate(value: string): string {
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return "?"
+
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+  }).format(date)
+}
+
+function buildTrackAnalysisForm(analysis: TrackAnalysis | null) {
+  return {
+    bpm: analysis?.bpm ? String(analysis.bpm) : "",
+    musical_key: analysis?.musical_key ?? "",
+    energy_level: analysis?.energy_level ?? "",
+    genre_tags: joinTags(analysis?.genre_tags),
+    subgenre_tags: joinTags(analysis?.subgenre_tags),
+    mood_tags: joinTags(analysis?.mood_tags),
+    mood_advanced_tags: joinTags(analysis?.mood_advanced_tags),
+    voice_presence_profile: analysis?.voice_presence_profile ?? "",
+    predominant_voice_gender: analysis?.predominant_voice_gender ?? "",
+    character_tags: joinTags(analysis?.character_tags),
+    movement_tags: joinTags(analysis?.movement_tags),
+    musical_era_tag: analysis?.musical_era_tag ?? "",
+    transformer_caption: analysis?.transformer_caption ?? "",
+  }
+}
+
+function joinTags(values: string[] | null | undefined): string {
+  return values?.join(", ") ?? ""
+}
+
+function firstNonEmptyText(...values: Array<string | null | undefined>): string {
+  return values.find((value) => value && value.trim().length > 0)?.trim() ?? ""
+}
+
+function emptyAudienceProfile(): AudienceProfile {
+  return {
+    audience_summary: "",
+    age_range: "",
+    listener_personality: [],
+    listener_interests: [],
+    listener_values: [],
+    listener_emotions: [],
+    listening_situations: [],
+    activities: [],
+    similar_artists: [],
+    playlist_categories: [],
+    playlist_keywords: [],
+    social_content_angles: [],
+  }
+}
+
+function emptySpotifyEditorialPitch(): SpotifyEditorialPitch {
+  return {
+    hometown: "",
+    currently_based: "",
+    genres: [],
+    music_cultures: [],
+    moods: [],
+    song_styles: [],
+    pitch_text: "",
+  }
+}
+
+function parseSpotifyEditorialPitch(value: string | null): SpotifyEditorialPitch {
+  if (!value) return emptySpotifyEditorialPitch()
+
+  try {
+    const parsed = JSON.parse(value) as Partial<Record<keyof SpotifyEditorialPitch, unknown>>
+
+    return {
+      hometown: normalizeAudienceText(parsed.hometown),
+      currently_based: normalizeAudienceText(parsed.currently_based),
+      genres: normalizeAudienceList(parsed.genres),
+      music_cultures: normalizeAudienceList(parsed.music_cultures),
+      moods: normalizeAudienceList(parsed.moods),
+      song_styles: normalizeAudienceList(parsed.song_styles),
+      pitch_text: normalizeAudienceText(parsed.pitch_text),
+    }
+  } catch {
+    return {
+      ...emptySpotifyEditorialPitch(),
+      pitch_text: value,
+    }
+  }
+}
+
+function parseAudienceProfile(value: string | null): AudienceProfile {
+  if (!value) return emptyAudienceProfile()
+
+  try {
+    const parsed = JSON.parse(value) as Partial<Record<keyof AudienceProfile, unknown>>
+
+    return {
+      audience_summary: normalizeAudienceText(parsed.audience_summary),
+      age_range: normalizeAudienceText(parsed.age_range),
+      listener_personality: normalizeAudienceList(parsed.listener_personality),
+      listener_interests: normalizeAudienceList(parsed.listener_interests),
+      listener_values: normalizeAudienceList(parsed.listener_values),
+      listener_emotions: normalizeAudienceList(parsed.listener_emotions),
+      listening_situations: normalizeAudienceList(parsed.listening_situations),
+      activities: normalizeAudienceList(parsed.activities),
+      similar_artists: normalizeAudienceList(parsed.similar_artists),
+      playlist_categories: normalizeAudienceList(parsed.playlist_categories),
+      playlist_keywords: normalizeAudienceList(parsed.playlist_keywords),
+      social_content_angles: normalizeAudienceList(parsed.social_content_angles),
+    }
+  } catch {
+    return {
+      ...emptyAudienceProfile(),
+      audience_summary: value,
+    }
+  }
+}
+
+function normalizeAudienceText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function normalizeAudienceList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function appendChipToPrompt(prompt: string, chip: string): string {
+  const parts = prompt.split(",").map((part) => part.trim()).filter(Boolean)
+
+  if (parts.includes(chip)) {
+    return prompt
+  }
+
+  return [...parts, chip].join(", ")
+}
+
+function removeChipFromPrompt(prompt: string, chip: string): string {
+  return prompt
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .filter((part) => part !== chip)
+    .join(", ")
+}
+
+function buildArtworkDownloadUrl(releaseId: string, storagePath: string | null | undefined, filename: string): string {
+  const params = new URLSearchParams({
+    releaseId,
+    path: storagePath ?? "",
+    filename,
+  })
+
+  return `/api/releases/artwork/download?${params.toString()}`
+}
+
+function buildCanvasDownloadUrl(releaseId: string, storagePath: string | null | undefined, filename: string): string {
+  const params = new URLSearchParams({
+    releaseId,
+    path: storagePath ?? "",
+    filename,
+  })
+
+  return `/api/release/canvas/download?${params.toString()}`
+}
+
+function emptySpotifyCanvasAsset(): SpotifyCanvasSelectedAsset {
+  return {
+    type: "none",
+    id: null,
+    url: null,
+    storagePath: null,
+  }
+}
+
+function buildSpotifyCanvasSourceAssets({
+  sourceType,
+  tasks,
+  artworkUrl,
+  bannerUrl,
+  artistPhotoUrl,
+}: {
+  sourceType: SpotifyCanvasSourceType
+  tasks: ReleaseTask[]
+  artworkUrl: string | null
+  bannerUrl: string | null
+  artistPhotoUrl: string | null
+}): SpotifyCanvasSourceAsset[] {
+  const albumArtTask = tasks.find((task) => task.task_code === ALBUM_ART_TASK_CODE)
+  const bannerTask = tasks.find((task) => task.task_code === BANNERS_TASK_CODE)
+
+  if (sourceType === "album_art" && artworkUrl) {
+    return [{
+      type: "album_art",
+      id: albumArtTask?.id ?? null,
+      url: artworkUrl,
+      storagePath: albumArtTask?.ai_output?.trim() || null,
+      label: "Selected Album Art",
+    }]
+  }
+
+  if (sourceType === "release_banner" && bannerUrl) {
+    return [{
+      type: "release_banner",
+      id: bannerTask?.id ?? null,
+      url: bannerUrl,
+      storagePath: bannerTask?.ai_output?.trim() || null,
+      label: "Selected Release Banner",
+    }]
+  }
+
+  if (sourceType === "artist_photo" && artistPhotoUrl) {
+    return [{
+      type: "artist_photo",
+      id: null,
+      url: artistPhotoUrl,
+      storagePath: null,
+      label: "Artist Photo",
+    }]
+  }
+
+  return []
+}
+
+function buildSpotifyCanvasSourceCards({
+  tasks,
+  artworkUrl,
+  bannerUrl,
+  artistPhotoUrl,
+}: {
+  tasks: ReleaseTask[]
+  artworkUrl: string | null
+  bannerUrl: string | null
+  artistPhotoUrl: string | null
+}): SpotifyCanvasSourceCard[] {
+  const albumArtTask = tasks.find((task) => task.task_code === ALBUM_ART_TASK_CODE)
+  const bannerTask = tasks.find((task) => task.task_code === BANNERS_TASK_CODE)
+
+  return [
+    {
+      sourceType: "album_art",
+      type: "album_art",
+      id: albumArtTask?.id ?? null,
+      url: artworkUrl,
+      storagePath: albumArtTask?.ai_output?.trim() || null,
+      label: "Album Art",
+    },
+    {
+      sourceType: "artist_photo",
+      type: "artist_photo",
+      id: null,
+      url: artistPhotoUrl,
+      storagePath: null,
+      label: "Artist Photo",
+    },
+    {
+      sourceType: "release_banner",
+      type: "release_banner",
+      id: bannerTask?.id ?? null,
+      url: bannerUrl,
+      storagePath: bannerTask?.ai_output?.trim() || null,
+      label: "Release Banner",
+    },
+    {
+      sourceType: "text_prompt",
+      type: "none",
+      id: null,
+      url: null,
+      storagePath: null,
+      label: "Text Prompt",
+    },
+  ]
+}
+
+function parseSpotifyCanvasState(value: string | null): SpotifyCanvasState {
+  const fallback: SpotifyCanvasState = {
+    activeScreen: "guide",
+    manualConfirmed: false,
+    sourceType: "album_art",
+    selectedAsset: emptySpotifyCanvasAsset(),
+    generatedMotionIdeas: [],
+    selectedMotionIdeaId: null,
+    motionDirection: "",
+    canvasCropPlan: null,
+    selectedGeneratedCanvasTaskId: null,
+    generatedCanvasItems: [],
+    currentGeneration: null,
+  }
+
+  if (!value) return fallback
+
+  try {
+    const parsed = JSON.parse(value) as SpotifyCanvasPersistedState
+    const sourceType = isSpotifyCanvasSourceType(parsed.sourceType) ? parsed.sourceType : fallback.sourceType
+    const selectedAsset = parseSpotifyCanvasSelectedAsset(parsed.selectedAsset)
+
+    const generatedCanvasItems = parseSpotifyCanvasGeneratedItems(parsed.generatedCanvasItems)
+    const selectedGeneratedCanvasTaskId = typeof parsed.selectedGeneratedCanvasTaskId === "string"
+      ? parsed.selectedGeneratedCanvasTaskId
+      : generatedCanvasItems[0]?.taskId ?? null
+
+    return {
+      activeScreen: parsed.activeScreen === "ai" ? "ai" : "guide",
+      manualConfirmed: parsed.manualConfirmed === true,
+      sourceType,
+      selectedAsset: sourceType === "text_prompt" ? emptySpotifyCanvasAsset() : selectedAsset,
+      generatedMotionIdeas: parseSpotifyCanvasMotionIdeas(
+        parsed.generatedMotionIdeas ??
+        parsed.generatedConcepts ??
+        parsed.generatedPromptOptions
+      ),
+      selectedMotionIdeaId: typeof parsed.selectedMotionIdeaId === "string"
+        ? parsed.selectedMotionIdeaId
+        : typeof parsed.selectedConceptId === "string"
+          ? parsed.selectedConceptId
+          : typeof parsed.selectedPromptOptionId === "string"
+            ? parsed.selectedPromptOptionId
+            : null,
+      motionDirection: typeof parsed.motionDirection === "string"
+        ? parsed.motionDirection
+        : typeof parsed.animationDirection === "string"
+          ? parsed.animationDirection
+          : typeof parsed.promptText === "string"
+            ? parsed.promptText
+            : "",
+      canvasCropPlan: parseSpotifyCanvasCropPlan(parsed.canvasCropPlan),
+      selectedGeneratedCanvasTaskId,
+      generatedCanvasItems,
+      currentGeneration: parseSpotifyCanvasCurrentGeneration(parsed.currentGeneration),
+    }
+  } catch {
+    return fallback
+  }
+}
+
+function parseSpotifyCanvasCurrentGeneration(value: unknown): SpotifyCanvasCurrentGeneration | null {
+  if (!isRecord(value)) return null
+
+  const taskId = typeof value.taskId === "string" ? value.taskId : ""
+  const sourceType = isSpotifyCanvasSourceType(value.sourceType) ? value.sourceType : null
+  const startedAt = typeof value.startedAt === "string" ? value.startedAt : ""
+
+  if (!taskId || !sourceType || !startedAt) return null
+
+  return {
+    taskId,
+    status: typeof value.status === "string" ? value.status : null,
+    startedAt,
+    lastCheckedAt: typeof value.lastCheckedAt === "string" ? value.lastCheckedAt : null,
+    lastStatusChangeAt: typeof value.lastStatusChangeAt === "string" ? value.lastStatusChangeAt : null,
+    rawStatus: value.rawStatus ?? null,
+    sourceType,
+    selectedAsset: parseSpotifyCanvasSelectedAsset(value.selectedAsset),
+    motionDirection: typeof value.motionDirection === "string" ? value.motionDirection : "",
+    sourcePreparedPath: typeof value.sourcePreparedPath === "string" ? value.sourcePreparedPath : null,
+    originalImageDimensions: parseSpotifyCanvasImageDimensions(value.originalImageDimensions),
+    preparedSourceDimensions: parseSpotifyCanvasImageDimensions(value.preparedSourceDimensions),
+  }
+}
+
+function parseSpotifyCanvasGeneratedItems(value: unknown): SpotifyCanvasGeneratedItem[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item): SpotifyCanvasGeneratedItem[] => {
+    if (!isRecord(item)) return []
+
+    const sourceType = isSpotifyCanvasSourceType(item.sourceType) ? item.sourceType : null
+    const taskId = typeof item.taskId === "string" ? item.taskId : ""
+
+    if (!sourceType || !taskId) return []
+
+    return [{
+      taskId,
+      storagePath: typeof item.storagePath === "string" ? item.storagePath : null,
+      sourcePreparedPath: typeof item.sourcePreparedPath === "string" ? item.sourcePreparedPath : null,
+      previewUrl: typeof item.previewUrl === "string" ? item.previewUrl : null,
+      sourceType,
+      selectedAsset: parseSpotifyCanvasSelectedAsset(item.selectedAsset),
+      motionDirection: typeof item.motionDirection === "string" ? item.motionDirection : "",
+      createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+    }]
+  })
+}
+
+function parseSpotifyCanvasCropPlan(value: unknown): SpotifyCanvasCropPlan | null {
+  if (!isRecord(value)) return null
+  const focusX = parseUnitNumber(value.focusX)
+  const focusY = parseUnitNumber(value.focusY)
+  const reason = typeof value.reason === "string" ? value.reason.trim() : ""
+  const preserve = Array.isArray(value.preserve)
+    ? value.preserve.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 5)
+    : []
+
+  if (focusX === null || focusY === null) return null
+
+  return {
+    focusX,
+    focusY,
+    reason,
+    preserve,
+  }
+}
+
+function parseUnitNumber(value: unknown): number | null {
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string"
+      ? Number(value)
+      : Number.NaN
+
+  if (!Number.isFinite(parsed)) return null
+  return Math.min(1, Math.max(0, parsed))
+}
+
+function parseSpotifyCanvasImageDimensions(value: unknown): SpotifyCanvasImageDimensions | null {
+  if (!isRecord(value)) return null
+  const width = typeof value.width === "number" ? value.width : Number(value.width)
+  const height = typeof value.height === "number" ? value.height : Number(value.height)
+
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+
+  return {
+    width: Math.round(width),
+    height: Math.round(height),
+  }
+}
+
+function parseSpotifyCanvasMotionIdeas(value: unknown): SpotifyCanvasMotionIdea[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((item): SpotifyCanvasMotionIdea[] => {
+    if (!isRecord(item)) return []
+
+    const id = item.id
+    if (id !== "breathing" && id !== "pulsing" && id !== "drifting" && id !== "subtle" && id !== "cinematic" && id !== "dynamic") return []
+
+    const title = typeof item.title === "string" ? item.title : ""
+    const loopStyle = parseSpotifyCanvasLoopStyle(item.loopStyle) ?? getFallbackLoopStyle(id)
+    const motionIdea = typeof item.motionIdea === "string"
+      ? item.motionIdea
+      : typeof item.concept === "string"
+        ? item.concept
+      : typeof item.prompt === "string"
+        ? item.prompt
+        : ""
+
+    if (!title || !motionIdea) return []
+
+    return [{ id, title, loopStyle, motionIdea }]
+  })
+}
+
+function parseSpotifyCanvasLoopStyle(value: unknown): SpotifyCanvasMotionIdea["loopStyle"] | null {
+  if (value === "Breathing" || value === "Pulsing" || value === "Drifting" || value === "Oscillating" || value === "Parallax") {
+    return value
+  }
+
+  return null
+}
+
+function getFallbackLoopStyle(id: SpotifyCanvasMotionIdea["id"]): SpotifyCanvasMotionIdea["loopStyle"] {
+  if (id === "pulsing") return "Pulsing"
+  if (id === "drifting") return "Drifting"
+  if (id === "dynamic") return "Oscillating"
+  if (id === "cinematic") return "Parallax"
+  return "Breathing"
+}
+
+function isKlingFailureStatus(value: unknown): boolean {
+  if (typeof value !== "string") return false
+
+  return ["failed", "fail", "failure", "error", "rejected"].includes(value.toLowerCase())
+}
+
+function isKlingCompletedStatus(value: unknown): boolean {
+  if (typeof value !== "string") return false
+
+  return ["completed", "complete", "succeeded", "succeed", "success", "finished", "finish"].includes(value.toLowerCase())
+}
+
+function isSpotifyCanvasGenerationActive(generation: SpotifyCanvasCurrentGeneration | null): boolean {
+  if (!generation) return false
+  return !isKlingCompletedStatus(generation.status) && !isKlingFailureStatus(generation.status)
+}
+
+function formatElapsedTime(value: string | null, now: number): string {
+  if (!value) return "Unknown"
+
+  const timestamp = new Date(value).getTime()
+  if (!Number.isFinite(timestamp)) return "Unknown"
+
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+
+  if (minutes <= 0) return `${remainingSeconds}s`
+  return `${minutes}m ${remainingSeconds}s`
+}
+
+function formatStatusTimestamp(value: string | null): string {
+  if (!value) return "Not checked yet"
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return "Unknown"
+
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  })
+}
+
+function isLongRunningGeneration(startedAt: string, now: number): boolean {
+  const timestamp = new Date(startedAt).getTime()
+  return Number.isFinite(timestamp) && now - timestamp > 8 * 60 * 1000
+}
+
+function getKlingRawStatusSummary(value: unknown): string {
+  if (!isRecord(value)) return ""
+
+  const data = isRecord(value.data) ? value.data : null
+  const candidates = [data, value].filter(Boolean) as Record<string, unknown>[]
+
+  for (const candidate of candidates) {
+    const code = typeof candidate.code === "string" || typeof candidate.code === "number" ? String(candidate.code) : ""
+    const message = typeof candidate.message === "string"
+      ? candidate.message
+      : typeof candidate.msg === "string"
+        ? candidate.msg
+        : ""
+
+    if (code && message) return `${code}: ${message}`
+    if (message) return message
+    if (code) return code
+  }
+
+  return ""
+}
+
+function isSpotifyCanvasSourceType(value: unknown): value is SpotifyCanvasSourceType {
+  return value === "album_art" || value === "artist_photo" || value === "release_banner" || value === "text_prompt"
+}
+
+function parseSpotifyCanvasSelectedAsset(value: unknown): SpotifyCanvasSelectedAsset {
+  if (!isRecord(value)) return emptySpotifyCanvasAsset()
+
+  const type = value.type === "album_art" || value.type === "artist_photo" || value.type === "release_banner"
+    ? value.type
+    : "none"
+
+  return {
+    type,
+    id: typeof value.id === "string" ? value.id : null,
+    url: typeof value.url === "string" ? value.url : null,
+    storagePath: typeof value.storagePath === "string" ? value.storagePath : null,
+  }
+}
+
+function toSpotifyCanvasSelectedAsset(asset: SpotifyCanvasSourceAsset): SpotifyCanvasSelectedAsset {
+  return {
+    type: asset.type,
+    id: asset.id,
+    url: asset.url,
+    storagePath: asset.storagePath,
+  }
+}
+
+function prepareSpotifyCanvasPreservationState(state: SpotifyCanvasState): { state: SpotifyCanvasState; cleanupPaths: string[] } {
+  if (state.generatedCanvasItems.length <= 1) {
+    return { state, cleanupPaths: [] }
+  }
+
+  const selectedTaskId = state.selectedGeneratedCanvasTaskId ?? state.generatedCanvasItems[0]?.taskId ?? null
+
+  if (!selectedTaskId) {
+    return { state, cleanupPaths: [] }
+  }
+
+  const selectedItems = state.generatedCanvasItems.filter((item) => item.taskId === selectedTaskId)
+  const selectedItem = selectedItems[0] ?? null
+
+  if (!selectedItem) {
+    return { state, cleanupPaths: [] }
+  }
+
+  const cleanupPaths = state.generatedCanvasItems
+    .filter((item) => item.taskId !== selectedTaskId)
+    .flatMap((item) => [item.storagePath, item.sourcePreparedPath])
+    .filter((path): path is string => Boolean(path))
+
+  return {
+    state: {
+      ...state,
+      selectedGeneratedCanvasTaskId: selectedTaskId,
+      generatedCanvasItems: [selectedItem],
+    },
+    cleanupPaths,
+  }
+}
+
+function getCanvasCropOverlayStyle(
+  cropPlan: SpotifyCanvasCropPlan,
+  dimensions: SpotifyCanvasImageDimensions | null
+): CSSProperties {
+  const targetAspect = 9 / 16
+  const focusX = Math.min(1, Math.max(0, cropPlan.focusX))
+  const focusY = Math.min(1, Math.max(0, cropPlan.focusY))
+
+  if (!dimensions) {
+    return {
+      aspectRatio: "9 / 16",
+      height: "100%",
+      left: `${focusX * 100}%`,
+      top: `${focusY * 100}%`,
+      transform: `translate(${-(focusX * 100)}%, ${-(focusY * 100)}%)`,
+    }
+  }
+
+  const sourceAspect = dimensions.width / dimensions.height
+
+  if (sourceAspect > targetAspect) {
+    const widthPercent = (targetAspect / sourceAspect) * 100
+    const leftPercent = (100 - widthPercent) * focusX
+
+    return {
+      left: `${leftPercent}%`,
+      top: 0,
+      width: `${widthPercent}%`,
+      height: "100%",
+    }
+  }
+
+  const heightPercent = (sourceAspect / targetAspect) * 100
+  const topPercent = (100 - heightPercent) * focusY
+
+  return {
+    left: 0,
+    top: `${topPercent}%`,
+    width: "100%",
+    height: `${heightPercent}%`,
+  }
+}
+
+function getGenerationAttemptsRemaining(value: unknown): number {
+  if (!Array.isArray(value)) return 5
+
+  const cutoff = Date.now() - (24 * 60 * 60 * 1000)
+  const recentAttempts = value.filter((item) => {
+    const createdAt = typeof item === "string"
+      ? item
+      : item && typeof item === "object" && "created_at" in item && typeof item.created_at === "string"
+        ? item.created_at
+        : null
+
+    if (!createdAt) return false
+
+    const timestamp = new Date(createdAt).getTime()
+    return Number.isFinite(timestamp) && timestamp >= cutoff
+  })
+
+  return Math.max(0, 5 - recentAttempts.length)
+}
+
+function parseTagInput(value: string): string[] | null {
+  const tags = value
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+
+  return tags.length ? tags : null
+}
+
+function parseNullableString(value: string): string | null {
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
+function parseNullableNumber(value: string): number | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function getPlaylistMatches(value: Json | null | undefined): PlaylistMatch[] {
+  if (!isRecord(value)) return []
+
+  const playlists = value.playlists
+  if (!Array.isArray(playlists)) return []
+
+  return playlists.flatMap((playlist) => {
+    if (!isRecord(playlist)) return []
+
+    return [{
+      name: typeof playlist.name === "string" ? playlist.name : null,
+      description: typeof playlist.description === "string" ? playlist.description : null,
+      url: typeof playlist.url === "string" ? playlist.url : null,
+      curatorName: getFirstStringValue(playlist, ["curatorName", "curator_name", "ownerName", "owner_name", "owner", "curator"]),
+      followerCount: getFirstNumberValue(playlist, ["followerCount", "follower_count", "followers", "totalFollowers", "total_followers"]),
+      matchingScore: getFirstNumberValue(playlist, ["matchingScore", "matching_score", "score", "matchScore", "match_score", "similarity"]),
+    }]
+  })
+}
+
+function getFirstStringValue(record: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key]
+
+    if (typeof value === "string" && value.trim()) {
+      return value.trim()
+    }
+
+    if (isRecord(value)) {
+      const nestedName = getFirstStringValue(value, ["name", "displayName", "display_name"])
+      if (nestedName) return nestedName
+    }
+  }
+
+  return null
+}
+
+function getFirstNumberValue(record: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = record[key]
+
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value
+    }
+
+    if (typeof value === "string") {
+      const parsed = Number(value.replace(/,/g, ""))
+      if (Number.isFinite(parsed)) return parsed
+    }
+  }
+
+  return null
+}
+
+function getInstrumentPresenceRows(value: Json | null | undefined, includeAbsent: boolean): { name: string; value: Json }[] {
+  if (!isRecord(value)) return []
+
+  return Object.entries(value)
+    .filter(([, itemValue]) => includeAbsent || !isAbsentInstrumentValue(itemValue))
+    .map(([name, itemValue]) => ({ name, value: itemValue as Json }))
+}
+
+function isAbsentInstrumentValue(value: unknown): boolean {
+  if (typeof value === "string") {
+    return value.toLowerCase() === "absent" || value.toLowerCase() === "none"
+  }
+
+  if (typeof value === "boolean") {
+    return !value
+  }
+
+  if (typeof value === "number") {
+    return value <= 0
+  }
+
+  return value === null || value === undefined
+}
+
+function humanizeKey(value: string): string {
+  return value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase())
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}

@@ -1,0 +1,36 @@
+# Dependencies and package-manager caches
+node_modules/
+.pnpm-store/
+
+# Next.js build output and caches
+.next/
+out/
+.turbo/
+.swc/
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# Environment files and local Supabase state
+.env
+.env.local
+.env.*
+supabase/.temp/
+
+# Vercel deployment artifacts
+.vercel/
+
+# Logs, test coverage, and temporary build artifacts
+*.log
+logs/
+coverage/
+dist/
+build/
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Local editor and operating-system files
+.vscode/
+.DS_Store
+Thumbs.db

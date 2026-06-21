@@ -1,0 +1,288 @@
+import { NextRequest, NextResponse } from "next/server"
+import { supabaseAdmin } from "@/lib/supabase-admin"
+
+type ArtistRecord = {
+  id?: string
+  name?: string | null
+  artist_name?: string | null
+  genres?: string[] | string | null
+  bio?: string | null
+  short_bio?: string | null
+  description?: string | null
+}
+
+type ArtistBrandingRecord = {
+  color_scheme_name?: string | null
+  color_scheme_mood?: string | null
+  color_scheme_colors?: string[] | string | null
+}
+
+export async function POST(request: NextRequest) {
+  const apiKey = process.env.IDEOGRAM_API_KEY
+
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Missing Ideogram API key",
+      },
+      { status: 500 }
+    )
+  }
+
+  try {
+    const body = await request.json().catch(() => null)
+    const artistId = typeof body?.artistId === "string" ? body.artistId.trim() : ""
+
+    if (!artistId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Missing artistId",
+        },
+        { status: 400 }
+      )
+    }
+
+    const [
+      { data: artist, error: artistError },
+      { data: branding, error: brandingError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("artists")
+        .select("*")
+        .eq("id", artistId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("artist_branding")
+        .select("color_scheme_name, color_scheme_mood, color_scheme_colors")
+        .eq("artist_id", artistId)
+        .maybeSingle(),
+    ])
+
+    if (artistError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Unable to fetch artist",
+          details: artistError.message,
+        },
+        { status: 500 }
+      )
+    }
+
+    if (!artist) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Artist not found",
+        },
+        { status: 404 }
+      )
+    }
+
+    if (brandingError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Unable to fetch artist branding",
+          details: brandingError.message,
+        },
+        { status: 500 }
+      )
+    }
+
+    const artistRecord = artist as ArtistRecord
+    const brandingRecord = branding as ArtistBrandingRecord | null
+    const artistName = artistRecord.name || artistRecord.artist_name || "Unnamed Artist"
+    const genres = normalizeValueList(artistRecord.genres).join(", ") || "modern music"
+    const artistBio = artistRecord.bio || artistRecord.short_bio || artistRecord.description || "an emerging music artist with a distinctive creative identity"
+    const colorSchemeName = brandingRecord?.color_scheme_name?.trim()
+    const colorSchemeMood = brandingRecord?.color_scheme_mood?.trim()
+    const colorSchemeColors = normalizeValueList(brandingRecord?.color_scheme_colors)
+    const colorDirection = [
+      colorSchemeName ? `Selected color scheme name: ${colorSchemeName}.` : null,
+      colorSchemeMood ? `Selected color scheme mood: ${colorSchemeMood}.` : null,
+      colorSchemeColors.length > 0 ? `Selected color names: ${colorSchemeColors.join(", ")}.` : null,
+    ].filter(Boolean).join(" ")
+
+    const generatedPrompt = [
+      `Create a professional music logo for the artist/band name "${artistName}".`,
+      `The exact readable typography text must be "${artistName}" and nothing else.`,
+      `Selected genres: ${genres}.`,
+      `Artist context: ${artistBio}.`,
+      colorDirection,
+      "Use readable typography, a centered composition, square logo format, strong contrast, and high-quality JPG-style output.",
+      "No extra words, no misspellings, no incorrect letters, no placeholder text.",
+    ].filter(Boolean).join(" ")
+
+    const formData = new FormData()
+    formData.append("prompt", generatedPrompt)
+    formData.append("rendering_speed", "TURBO")
+    formData.append("aspect_ratio", "1x1")
+    formData.append("style_type", "DESIGN")
+    formData.append("num_images", "4")
+    formData.append("magic_prompt", "AUTO")
+
+    const response = await fetch("https://api.ideogram.ai/v1/ideogram-v3/generate", {
+      method: "POST",
+      headers: {
+        "Api-Key": apiKey,
+      },
+      body: formData,
+    })
+
+    const result = await response.json()
+
+    if (!response.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Ideogram generation failed",
+          details: result,
+        },
+        { status: 500 }
+      )
+    }
+
+    const generatedImages = result.data
+
+    if (!Array.isArray(generatedImages) || generatedImages.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Ideogram generation returned no images",
+          details: result,
+        },
+        { status: 500 }
+      )
+    }
+
+    const savedLogos = []
+    const timestamp = Date.now()
+
+    for (const [index, image] of generatedImages.entries()) {
+      const imageUrl = image?.url
+
+      if (!imageUrl) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Generated image is missing a URL",
+            imageIndex: index,
+            details: image,
+          },
+          { status: 500 }
+        )
+      }
+
+      const imageResponse = await fetch(imageUrl)
+
+      if (!imageResponse.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Image download failed",
+            imageIndex: index,
+            details: await imageResponse.text().catch(() => null),
+          },
+          { status: 500 }
+        )
+      }
+
+      const imageBuffer = await imageResponse.arrayBuffer()
+      const storagePath = `${artistId}/logo-${timestamp}-${index}.png`
+
+      const { error: uploadError } = await supabaseAdmin.storage
+        .from("artist-logos")
+        .upload(storagePath, imageBuffer, {
+          contentType: imageResponse.headers.get("content-type") ?? "image/png",
+          upsert: false,
+        })
+
+      if (uploadError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Storage upload failed",
+            imageIndex: index,
+            details: uploadError.message,
+          },
+          { status: 500 }
+        )
+      }
+
+      const { data: publicUrlData } = supabaseAdmin.storage
+        .from("artist-logos")
+        .getPublicUrl(storagePath)
+
+      const publicUrl = publicUrlData.publicUrl
+
+      const { data: savedLogo, error: insertError } = await supabaseAdmin
+        .from("artist_logos")
+        .insert({
+          artist_id: artistId,
+          image_url: publicUrl,
+          prompt: generatedPrompt,
+          is_selected: false,
+        })
+        .select()
+        .single()
+
+      if (insertError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Database insert failed",
+            imageIndex: index,
+            details: insertError.message,
+          },
+          { status: 500 }
+        )
+      }
+
+      savedLogos.push(savedLogo)
+    }
+
+    return NextResponse.json({
+      success: true,
+      artist: {
+        id: artistRecord.id ?? artistId,
+        name: artistName,
+      },
+      prompt: generatedPrompt,
+      count: savedLogos.length,
+      logos: savedLogos,
+    })
+  } catch (error) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : "Unexpected error",
+      },
+      { status: 500 }
+    )
+  }
+}
+
+function normalizeValueList(value: string[] | string | null | undefined): string[] {
+  if (Array.isArray(value)) return value.filter(Boolean)
+  if (!value) return []
+
+  const trimmed = value.trim()
+  if (!trimmed) return []
+
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === "string")
+    }
+  } catch {
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+  }
+
+  return []
+}
