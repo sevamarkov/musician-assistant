@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from "next/server"
 import OpenAI from "openai"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { generateIdeogramImages } from "@/lib/ideogram"
 
 export const runtime = "nodejs"
+export const maxDuration = 60
 
 const RELEASE_TASK_SELECT_COLUMNS = "id, release_id, user_id, title, description, task_type, status, due_date, completed_at, sort_order, task_code, milestone_number, milestone_name, priority, depends_on_task_code, content_pool_type, icon_name, user_input, ai_output, generation_attempt_log, created_at, updated_at"
 const SOCIAL_PUBLISHING_TASK_CODES = ["content_1", "content_2", "content_3", "content_4", "content_5", "content_6", "release_content", "post_release_1", "post_release_2", "post_release_3"]
@@ -293,53 +295,29 @@ export async function POST(request: NextRequest) {
 
     const createdAt = now.toISOString()
     const batchId = `${Date.now()}-${crypto.randomUUID()}`
-    const mockups: SocialPublishingMockup[] = []
-    const failedPrompts: Array<{ type: string; error: string }> = []
-
-    for (const plan of plans) {
+    const generationResults = await Promise.all(plans.map(async (plan, planIndex) => {
       const directedPrompt = directedPrompts.prompts.find((prompt) => prompt.type === plan.promptType)
       if (!directedPrompt?.prompt) {
-        failedPrompts.push({ type: plan.promptType, error: "No directed prompt returned." })
-        continue
-      }
-
-      const formData = new FormData()
-      formData.append("prompt", directedPrompt.prompt)
-      formData.append("rendering_speed", "TURBO")
-      formData.append("aspect_ratio", mockupFormat === "reel" ? "9x16" : "4x5")
-      formData.append("style_type", "DESIGN")
-      formData.append("num_images", "1")
-      formData.append("magic_prompt", "AUTO")
-
-      const ideogramResponse = await fetch("https://api.ideogram.ai/v1/ideogram-v3/generate", {
-        method: "POST",
-        headers: {
-          "Api-Key": apiKey,
-        },
-        body: formData,
-      })
-      const ideogramResult = await ideogramResponse.json().catch(() => null)
-
-      if (!ideogramResponse.ok) {
-        console.error("Ideogram social mockup generation failed:", ideogramResult)
-        failedPrompts.push({ type: plan.promptType, error: "Ideogram generation failed." })
-        continue
-      }
-
-      const imageUrl = Array.isArray(ideogramResult?.data) ? ideogramResult.data[0]?.url : null
-      if (typeof imageUrl !== "string") {
-        failedPrompts.push({ type: plan.promptType, error: "Ideogram returned no image URL." })
-        continue
+        return { failure: { type: plan.promptType, error: "No directed prompt returned." } }
       }
 
       let imageBytes: Buffer
       try {
-        imageBytes = await downloadExternalImageAsWebp(imageUrl)
-      } catch {
-        failedPrompts.push({ type: plan.promptType, error: "Could not download Ideogram image." })
-        continue
+        const [image] = await generateIdeogramImages({
+          apiKey,
+          prompt: directedPrompt.prompt,
+          aspectRatio: mockupFormat === "reel" ? "9x16" : "4x5",
+          count: 1,
+        })
+        imageBytes = await downloadExternalImageAsWebp(image.url)
+      } catch (error) {
+        console.error("Social mockup image generation failed", {
+          promptType: plan.promptType,
+          error: error instanceof Error ? error.message : "Unknown error",
+        })
+        return { failure: { type: plan.promptType, error: "Could not generate or download image." } }
       }
-      const pathLabel = plan.previewType === "post" ? `option-${plan.optionNumber ?? mockups.length + 1}` : plan.shotType ?? `mockup-${mockups.length + 1}`
+      const pathLabel = plan.previewType === "post" ? `option-${plan.optionNumber ?? planIndex + 1}` : plan.shotType ?? `mockup-${planIndex + 1}`
       const storagePath = `${user.id}/${releaseRow.id}/${publishingTask.task_code}/${batchId}-${pathLabel}.webp`
       const { error: uploadError } = await supabaseAdmin.storage
         .from(CONTENT_MOCKUPS_BUCKET)
@@ -350,15 +328,14 @@ export async function POST(request: NextRequest) {
 
       if (uploadError) {
         console.error("Social content mockup upload failed:", uploadError.message)
-        failedPrompts.push({ type: plan.promptType, error: "Could not upload generated image." })
-        continue
+        return { failure: { type: plan.promptType, error: "Could not upload generated image." } }
       }
 
       const { data: publicUrlData } = supabaseAdmin.storage
         .from(CONTENT_MOCKUPS_BUCKET)
         .getPublicUrl(storagePath)
 
-      mockups.push({
+      return { mockup: {
         id: crypto.randomUUID(),
         previewType: plan.previewType,
         shotType: plan.shotType,
@@ -368,8 +345,11 @@ export async function POST(request: NextRequest) {
         imagePath: storagePath,
         imageUrl: publicUrlData.publicUrl,
         createdAt,
-      })
-    }
+      } satisfies SocialPublishingMockup }
+    }))
+
+    const mockups = generationResults.flatMap((result) => result.mockup ? [result.mockup] : [])
+    const failedPrompts = generationResults.flatMap((result) => result.failure ? [result.failure] : [])
 
     if (mockups.length === 0) {
       const nextAiOutput = {

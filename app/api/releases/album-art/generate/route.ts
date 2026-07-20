@@ -2,8 +2,10 @@ import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
 
 export const runtime = "nodejs"
+export const maxDuration = 60
 
 const ALBUM_ART_TASK_CODE = "create_album_art"
 const RELEASE_ARTWORK_BUCKET = "release-artwork"
@@ -222,38 +224,19 @@ export async function POST(request: NextRequest) {
       selectedChips,
     })
 
-    const formData = new FormData()
-    formData.append("prompt", generatedPrompt)
-    formData.append("rendering_speed", "TURBO")
-    formData.append("aspect_ratio", "1x1")
-    formData.append("style_type", "DESIGN")
-    formData.append("num_images", "2")
-    formData.append("magic_prompt", "AUTO")
-
-    const ideogramResponse = await fetch("https://api.ideogram.ai/v1/ideogram-v3/generate", {
-      method: "POST",
-      headers: {
-        "Api-Key": apiKey,
-      },
-      body: formData,
-    })
-    const ideogramResult = await ideogramResponse.json().catch(() => null)
-
-    if (!ideogramResponse.ok) {
-      console.error("Ideogram album art generation failed:", ideogramResult)
-      return NextResponse.json(
-        { success: false, error: "Ideogram generation failed.", details: ideogramResult },
-        { status: 500 }
-      )
-    }
-
-    const generatedImages = ideogramResult?.data
-
-    if (!Array.isArray(generatedImages) || generatedImages.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Ideogram returned no artwork options." },
-        { status: 500 }
-      )
+    let generatedImages: Array<{ url: string }>
+    try {
+      generatedImages = await generateIdeogramImages({
+        apiKey,
+        prompt: generatedPrompt,
+        aspectRatio: "1x1",
+        count: 2,
+      })
+    } catch (error) {
+      const message = error instanceof IdeogramGenerationError
+        ? error.message
+        : "Image generation failed. Please try again."
+      return NextResponse.json({ success: false, error: message }, { status: 502 })
     }
 
     const options: GeneratedArtworkOption[] = []
