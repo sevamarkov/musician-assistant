@@ -8,6 +8,35 @@ import { User } from "@supabase/supabase-js"
 import { CheckCircle2, LockKeyhole, Mail, Sparkles } from "lucide-react"
 import { supabase } from "../../lib/supabase"
 
+const CALLBACK_ERROR_MESSAGES: Record<string, string> = {
+  verification_failed: "We couldn't verify that email link. It may have expired or already been used. Please sign in or create the account again.",
+}
+
+function getEmailRedirectTo(): string | null {
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim()
+  const browserOrigin = typeof window === "undefined" ? null : window.location.origin
+  const isLocalDevelopment =
+    process.env.NODE_ENV !== "production" &&
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+  const siteUrl = isLocalDevelopment ? browserOrigin : configuredSiteUrl
+
+  if (!siteUrl) return null
+
+  try {
+    const url = new URL(siteUrl)
+    const isLocalhost = url.hostname === "localhost" || url.hostname === "127.0.0.1"
+
+    if (process.env.NODE_ENV === "production" && (url.protocol !== "https:" || isLocalhost)) {
+      return null
+    }
+
+    return new URL("/auth/callback", url.origin).toString()
+  } catch {
+    return null
+  }
+}
+
 export default function AuthPage() {
   const router = useRouter()
   const [email, setEmail] = useState("")
@@ -19,8 +48,13 @@ export default function AuthPage() {
   // ✅ Get current session user on page load
   useEffect(() => {
     const getUser = async () => {
+      const callbackError = new URLSearchParams(window.location.search).get("authError")
       const { data } = await supabase.auth.getUser()
       setUser(data.user)
+
+      if (callbackError && CALLBACK_ERROR_MESSAGES[callbackError]) {
+        setMessage(CALLBACK_ERROR_MESSAGES[callbackError])
+      }
     }
 
     getUser()
@@ -39,9 +73,19 @@ export default function AuthPage() {
     setLoading(true)
     setMessage("")
 
+    const emailRedirectTo = getEmailRedirectTo()
+    if (!emailRedirectTo) {
+      setMessage("Account creation is temporarily unavailable. Please try again later.")
+      setLoading(false)
+      return
+    }
+
     const { error } = await supabase.auth.signUp({
       email: trimmedEmail,
       password: trimmedPassword,
+      options: {
+        emailRedirectTo,
+      },
     })
 
     if (error) {
