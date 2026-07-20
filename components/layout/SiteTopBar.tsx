@@ -1,9 +1,10 @@
 "use client"
 
+import Image from "next/image"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import { ArrowLeft, Info, LogIn, LogOut, Mail, Music2 } from "lucide-react"
+import { ArrowLeft, Info, LogIn, LogOut, Mail } from "lucide-react"
 import type { User } from "@supabase/supabase-js"
 import { supabase } from "@/lib/supabase"
 
@@ -49,11 +50,15 @@ export default function SiteTopBar() {
     <header className="sticky top-0 z-[100] border-b border-white/10 bg-[#070A12]/92 text-slate-100 shadow-[0_10px_30px_rgba(0,0,0,0.22)] backdrop-blur-xl">
       <div className="flex h-11 w-full items-center justify-between px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/" className="flex items-center gap-2 text-sm font-extrabold tracking-wide text-white transition hover:text-cyan-100">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-200/25 bg-cyan-300/10 text-cyan-100">
-              <Music2 className="h-4 w-4" aria-hidden="true" />
-            </span>
-            ReleaseBud
+          <Link href="/" className="flex items-center transition hover:opacity-90" aria-label="ReleaseBud home">
+            <Image
+              src="/releasebud-logo.png"
+              alt="ReleaseBud"
+              width={138}
+              height={32}
+              priority
+              className="h-8 w-auto"
+            />
           </Link>
           {showBackToDashboard && (
             <Link href="/dashboard" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.035] px-2.5 text-xs font-semibold text-slate-300 transition hover:border-cyan-200/35 hover:bg-white/[0.06] hover:text-white">

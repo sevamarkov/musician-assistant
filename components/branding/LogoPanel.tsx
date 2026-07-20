@@ -6,13 +6,14 @@ import { validateImageUpload } from "@/lib/uploads"
 
 const MAX_GENERATION_ATTEMPTS = 5
 const UPLOADED_LOGO_PROMPT = "User uploaded logo"
+const SECONDARY_BUTTON_CLASS =
+  "inline-flex items-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-100 transition hover:border-white/25 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
 
 type ArtistLogo = {
   id: string
   artist_id: string
   image_url: string
   prompt: string | null
-  is_selected: boolean | null
 }
 
 type LogoPanelProps = {
@@ -53,7 +54,7 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
 
       const { data, error } = await supabase
         .from("artist_logos")
-        .select("id, artist_id, image_url, prompt, is_selected")
+        .select("id, artist_id, image_url, prompt")
         .eq("artist_id", artistId)
         .order("created_at", { ascending: false })
 
@@ -69,7 +70,7 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
 
       const nextLogos = (data ?? []) as ArtistLogo[]
       setLogos(nextLogos)
-      setChosenLogoId(selectedLogoId ?? nextLogos.find((logo) => logo.is_selected)?.id ?? null)
+      setChosenLogoId(selectedLogoId)
     }
 
     loadLogos()
@@ -171,9 +172,8 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
         artist_id: artistId,
         image_url: publicUrlData.publicUrl,
         prompt: UPLOADED_LOGO_PROMPT,
-        is_selected: false,
       })
-      .select("id, artist_id, image_url, prompt, is_selected")
+      .select("id, artist_id, image_url, prompt")
       .single()
 
     setUploading(false)
@@ -299,59 +299,40 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
     setSaving(true)
     setErrorMessage("")
 
-    const { error: clearError } = await supabase
-      .from("artist_logos")
-      .update({ is_selected: false })
-      .eq("artist_id", artistId)
+    try {
+      const response = await fetch("/api/artist-logos/select", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          artistId,
+          logoId: chosenLogoId,
+        }),
+      })
+      const result = await response.json().catch(() => null)
 
-    if (clearError) {
-      setSaving(false)
-      setErrorMessage(`Could not save logo: ${clearError.message}`)
-      console.error("Error clearing selected artist logos:", clearError)
-      return
-    }
-
-    const { error: selectError } = await supabase
-      .from("artist_logos")
-      .update({ is_selected: true })
-      .eq("id", chosenLogoId)
-      .eq("artist_id", artistId)
-
-    if (selectError) {
-      setSaving(false)
-      setErrorMessage(`Could not save logo: ${selectError.message}`)
-      console.error("Error selecting artist logo:", selectError)
-      return
-    }
-
-    const { error: brandingError } = await supabase.from("artist_branding").upsert(
-      {
-        artist_id: artistId,
-        selected_logo_id: chosenLogoId,
-        updated_at: new Date().toISOString(),
-      },
-      {
-        onConflict: "artist_id",
+      if (!response.ok || !result?.success) {
+        const message = result?.error || "Logo selection failed."
+        setErrorMessage(`Could not save logo: ${message}`)
+        console.error("Error saving selected artist logo:", result)
+        return
       }
-    )
 
-    setSaving(false)
-
-    if (brandingError) {
-      setErrorMessage(`Could not save logo branding: ${brandingError.message}`)
-      console.error("Error saving selected logo to artist branding:", brandingError)
-      return
+      const chosenLogo = result.logo as ArtistLogo
+      onSaved(chosenLogo)
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? `Could not save logo: ${error.message}` : "Could not save logo.")
+      console.error("Error saving selected artist logo:", error)
+    } finally {
+      setSaving(false)
     }
-
-    const chosenLogo = logos.find((logo) => logo.id === chosenLogoId)
-    setLogos((prev) => prev.map((logo) => ({ ...logo, is_selected: logo.id === chosenLogoId })))
-    if (chosenLogo) onSaved({ ...chosenLogo, is_selected: true })
   }
 
   return (
     <section className="space-y-6">
       <div className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
-        <button type="button" onClick={onBack} className="mb-5 text-sm text-slate-300 hover:text-white">
+        <button type="button" onClick={onBack} className={`mb-5 ${SECONDARY_BUTTON_CLASS}`}>
           Back to Branding
         </button>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Branding</p>

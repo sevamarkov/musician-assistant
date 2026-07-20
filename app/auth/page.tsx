@@ -1,10 +1,11 @@
 "use client"
 
+import Image from "next/image"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { User } from "@supabase/supabase-js"
-import { CheckCircle2, LockKeyhole, Mail, Music2, Sparkles } from "lucide-react"
+import { CheckCircle2, LockKeyhole, Mail, Sparkles } from "lucide-react"
 import { supabase } from "../../lib/supabase"
 
 export default function AuthPage() {
@@ -92,11 +93,15 @@ export default function AuthPage() {
 
         <div className="relative z-10 mx-auto grid w-full max-w-6xl gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
           <div className="max-w-2xl">
-            <Link href="/" className="inline-flex items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-200/25 bg-cyan-300/12 text-cyan-200 shadow-[0_0_28px_rgba(0,245,255,0.18)]">
-                <Music2 className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="text-xl font-semibold tracking-tight text-white">ReleaseBud</span>
+            <Link href="/" className="inline-flex items-center transition hover:opacity-90" aria-label="ReleaseBud home">
+              <Image
+                src="/releasebud-logo.png"
+                alt="ReleaseBud"
+                width={180}
+                height={42}
+                priority
+                className="h-11 w-auto"
+              />
             </Link>
 
             <p className="mt-10 inline-flex rounded-full border border-cyan-200/25 bg-cyan-300/10 px-4 py-2 text-sm font-semibold text-cyan-100">

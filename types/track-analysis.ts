@@ -32,12 +32,22 @@ export type TrackAnalysis = {
   segments: Json | null
   playlist_matches: Json | null
   raw_analysis: Json | null
+  lyrics_raw: string | null
+  lyrics_formatted: string | null
+  lyrics_status: "not_started" | "skipped_no_vocals" | "extracting" | "formatting" | "completed" | "failed" | string | null
+  lyrics_error: string | null
+  lyrics_extracted_at: string | null
   created_at: string | null
   updated_at: string | null
 }
 
-export type TrackAnalysisUpsert = Omit<TrackAnalysis, "id" | "created_at" | "updated_at" | "playlist_matches"> & {
+export type TrackAnalysisUpsert = Omit<TrackAnalysis, "id" | "created_at" | "updated_at" | "playlist_matches" | "lyrics_raw" | "lyrics_formatted" | "lyrics_status" | "lyrics_error" | "lyrics_extracted_at"> & {
   playlist_matches?: Json | null
+  lyrics_raw?: string | null
+  lyrics_formatted?: string | null
+  lyrics_status?: TrackAnalysis["lyrics_status"]
+  lyrics_error?: string | null
+  lyrics_extracted_at?: string | null
   updated_at?: string
 }
 

@@ -42,6 +42,9 @@ type TrackAnalysisRow = {
   predominant_voice_gender?: unknown
   instrument_tags?: unknown
   transformer_caption?: unknown
+  lyrics_raw?: unknown
+  lyrics_formatted?: unknown
+  lyrics_status?: unknown
   raw_analysis?: unknown
 }
 
@@ -175,7 +178,7 @@ export async function POST(request: NextRequest) {
         .maybeSingle(),
       supabase
         .from("track_analysis")
-        .select("genre_tags, advanced_genre_tags, subgenre_tags, mood_tags, mood_advanced_tags, energy_level, voice_presence_profile, predominant_voice_gender, instrument_tags, transformer_caption, raw_analysis")
+        .select("genre_tags, advanced_genre_tags, subgenre_tags, mood_tags, mood_advanced_tags, energy_level, voice_presence_profile, predominant_voice_gender, instrument_tags, transformer_caption, lyrics_raw, lyrics_formatted, lyrics_status, raw_analysis")
         .eq("release_id", releaseContext.id)
         .maybeSingle(),
     ])
@@ -228,7 +231,16 @@ function buildGenerationPrompt({
 }): string {
   const artistType = artist?.artist_type?.toLowerCase().includes("band") ? "band" : "individual artist"
   const voicePresence = stringifyValue(trackAnalysis?.voice_presence_profile)
-  const instrumentalHint = voicePresence.toLowerCase().includes("instrumental") ||
+  const lyricsStatus = stringifyValue(trackAnalysis?.lyrics_status)
+  const lyricsText = lyricsStatus === "completed"
+    ? firstText(
+        typeof trackAnalysis?.lyrics_formatted === "string" ? trackAnalysis.lyrics_formatted : null,
+        typeof trackAnalysis?.lyrics_raw === "string" ? trackAnalysis.lyrics_raw : null
+      )
+    : ""
+  const hasLyrics = lyricsText.length > 0
+  const instrumentalHint = lyricsStatus === "skipped_no_vocals" ||
+    voicePresence.toLowerCase().includes("instrumental") ||
     voicePresence.toLowerCase().includes("no voice") ||
     voicePresence.toLowerCase().includes("none")
 
@@ -237,11 +249,14 @@ function buildGenerationPrompt({
     "",
     "Rules:",
     "- Use Track Story as the main source of truth.",
+    "- If lyrics are provided, use them as important context for theme, emotional content, perspective, and imagery.",
+    "- Do not quote lyrics verbatim unless a very short phrase is essential.",
+    "- Do not claim the song says something that is not supported by the Track Story, lyrics, or audio analysis.",
     "- Do not invent facts.",
     "- Mention artist/band name naturally if available.",
     "- Mention genre/mood only if it helps.",
     "- If instrumental, do not imply lyrics or singing.",
-    "- If vocal, it is okay to refer to the song/message.",
+    "- If vocal and lyrics are provided, it is okay to refer to the song's message, themes, or emotional arc.",
     "- Keep it suitable for streaming platforms, artist websites, EPKs, and press blurbs.",
     "- Make it clear, human, and not overly corporate.",
     "- Avoid hype words like “groundbreaking,” “revolutionary,” “masterpiece,” unless the user wrote something like that.",
@@ -253,9 +268,13 @@ function buildGenerationPrompt({
     `Artist name: ${artist?.artist_name ?? "Unknown"}`,
     `Artist type: ${artistType}`,
     `Instrumental hint: ${instrumentalHint ? "likely instrumental" : "not clearly instrumental"}`,
+    `Lyrics status: ${lyricsStatus || "Unknown"}`,
     "",
     "Track Story:",
     firstText(trackStory?.ai_output, trackStory?.user_input, "No track story available."),
+    "",
+    "Lyrics:",
+    hasLyrics ? lyricsText : "No lyrics available or lyrics extraction was skipped.",
     "",
     "Track analysis:",
     `Genres: ${stringifyValue(trackAnalysis?.genre_tags)}`,

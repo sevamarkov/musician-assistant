@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { createServerClient } from "@supabase/ssr"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 
 type ArtistRecord = {
@@ -44,6 +45,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const userId = await getAuthenticatedUserId(request)
+    if (!userId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Unauthorized",
+        },
+        { status: 401 }
+      )
+    }
+
     const [
       { data: artist, error: artistError },
       { data: branding, error: brandingError },
@@ -52,6 +64,7 @@ export async function POST(request: NextRequest) {
         .from("artists")
         .select("*")
         .eq("id", artistId)
+        .eq("user_id", userId)
         .maybeSingle(),
       supabaseAdmin
         .from("artist_branding")
@@ -224,9 +237,8 @@ export async function POST(request: NextRequest) {
           artist_id: artistId,
           image_url: publicUrl,
           prompt: generatedPrompt,
-          is_selected: false,
         })
-        .select()
+        .select("id, artist_id, image_url, prompt, created_at")
         .single()
 
       if (insertError) {
@@ -259,6 +271,34 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     )
   }
+}
+
+async function getAuthenticatedUserId(request: NextRequest): Promise<string | null> {
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll()
+        },
+        setAll() {
+          return
+        },
+      },
+    }
+  )
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error || !user) {
+    return null
+  }
+
+  return user.id
 }
 
 function normalizeValueList(value: string[] | string | null | undefined): string[] {

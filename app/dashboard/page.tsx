@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { CSSProperties, useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import ArtistBannerPanel from "@/components/branding/ArtistBannerPanel"
 import BrandingChecklist from "@/components/branding/BrandingChecklist"
 import BiographyPanel, { BioGenerationLog, BioInterviewData, hasMeaningfulInterviewData, hasMeaningfulText } from "@/components/branding/BiographyPanel"
 import ColorSchemePicker from "@/components/branding/ColorSchemePicker"
@@ -21,7 +22,7 @@ import { MusicianAssessmentData } from "@/types/assessment"
 import { BrandPalette } from "@/types/branding"
 import { ReleaseProject } from "@/types/release"
 
-type MainView = "dashboard" | "colors" | "logo" | "biography"
+type MainView = "dashboard" | "colors" | "logo" | "biography" | "banner"
 
 function getContrastTextColor(hex: string): string {
   const normalized = hex.replace("#", "")
@@ -59,12 +60,15 @@ export default function DashboardPage() {
   const [authChecked, setAuthChecked] = useState(false)
   const [assessmentCompleted, setAssessmentCompleted] = useState(false)
   const [mainView, setMainView] = useState<MainView>("dashboard")
+  const [brandingExpanded, setBrandingExpanded] = useState(false)
   const [selectedPalette, setSelectedPalette] = useState<BrandPalette | null>(null)
   const [colorsCompleted, setColorsCompleted] = useState(false)
   const [colorsError, setColorsError] = useState("")
   const [savingColors, setSavingColors] = useState(false)
   const [selectedLogoId, setSelectedLogoId] = useState<string | null>(null)
   const [selectedLogoUrl, setSelectedLogoUrl] = useState<string | null>(null)
+  const [selectedBannerId, setSelectedBannerId] = useState<string | null>(null)
+  const [selectedBannerUrl, setSelectedBannerUrl] = useState<string | null>(null)
   const [profileImageMode, setProfileImageMode] = useState<"logo" | "avatar">("logo")
   const [brandingShortBio, setBrandingShortBio] = useState("")
   const [brandingLongBio, setBrandingLongBio] = useState("")
@@ -134,7 +138,7 @@ export default function DashboardPage() {
 
       const { data: branding, error } = await supabase
         .from("artist_branding")
-        .select("color_scheme_name, color_scheme_mood, color_scheme_colors, selected_logo_id, short_bio, long_bio, bio_interview, biography_generation_log")
+        .select("color_scheme_name, color_scheme_mood, color_scheme_colors, selected_logo_id, selected_banner_id, short_bio, long_bio, bio_interview, biography_generation_log")
         .eq("artist_id", profile.id)
         .maybeSingle()
 
@@ -160,7 +164,9 @@ export default function DashboardPage() {
       }
 
       const nextSelectedLogoId = typeof branding?.selected_logo_id === "string" ? branding.selected_logo_id : null
+      const nextSelectedBannerId = typeof branding?.selected_banner_id === "string" ? branding.selected_banner_id : null
       setSelectedLogoId(nextSelectedLogoId)
+      setSelectedBannerId(nextSelectedBannerId)
       const nextShortBio = typeof branding?.short_bio === "string" ? branding.short_bio : ""
       const nextLongBio = typeof branding?.long_bio === "string" ? branding.long_bio : ""
       const nextBioInterview = branding?.bio_interview && typeof branding.bio_interview === "object"
@@ -178,28 +184,42 @@ export default function DashboardPage() {
         hasMeaningfulInterviewData(nextBioInterview)
       )
 
-      if (!nextSelectedLogoId) {
-        setSelectedLogoUrl(null)
-        setProfileImageMode("avatar")
-        return
-      }
-
-      const { data: selectedLogo, error: logoError } = await supabase
-        .from("artist_logos")
-        .select("image_url")
-        .eq("id", nextSelectedLogoId)
-        .eq("artist_id", profile.id)
-        .maybeSingle()
+      const [
+        { data: selectedLogo, error: logoError },
+        { data: selectedBanner, error: bannerError },
+      ] = await Promise.all([
+        nextSelectedLogoId
+          ? supabase
+              .from("artist_logos")
+              .select("image_url")
+              .eq("id", nextSelectedLogoId)
+              .eq("artist_id", profile.id)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        nextSelectedBannerId
+          ? supabase
+              .from("artist_banners")
+              .select("public_url")
+              .eq("id", nextSelectedBannerId)
+              .eq("artist_id", profile.id)
+              .eq("user_id", profile.user_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ])
 
       if (!active) return
 
       if (logoError) {
         console.error("Error loading selected artist logo:", logoError)
-        return
+      }
+
+      if (bannerError) {
+        console.error("Error loading selected artist banner:", bannerError)
       }
 
       setSelectedLogoUrl(typeof selectedLogo?.image_url === "string" ? selectedLogo.image_url : null)
       setProfileImageMode(selectedLogo?.image_url ? "logo" : "avatar")
+      setSelectedBannerUrl(typeof selectedBanner?.public_url === "string" ? selectedBanner.public_url : null)
     }
 
     loadBranding()
@@ -365,6 +385,11 @@ export default function DashboardPage() {
     if (saved) setMainView("dashboard")
   }
 
+  const returnToBranding = () => {
+    setBrandingExpanded(true)
+    setMainView("dashboard")
+  }
+
   const handleLogout = async () => {
     await supabase.auth.signOut()
     router.push("/login")
@@ -374,7 +399,7 @@ export default function DashboardPage() {
     <div style={themeStyle}>
       <DashboardShell>
       <div className="-mx-4 sm:-mx-6 lg:-mx-8">
-        <DashboardHeader />
+        <DashboardHeader bannerUrl={selectedBannerUrl} />
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:mt-0 lg:grid-cols-[340px_minmax(0,1fr)]">
@@ -429,9 +454,13 @@ export default function DashboardPage() {
                 colorsCompleted={colorsCompleted}
                 logoCompleted={Boolean(selectedLogoId)}
                 biographyCompleted={biographyCompleted}
+                bannerCompleted={Boolean(selectedBannerUrl)}
                 onOpenColors={() => setMainView("colors")}
                 onOpenLogo={() => setMainView("logo")}
                 onOpenBiography={() => setMainView("biography")}
+                onOpenBanner={() => setMainView("banner")}
+                expanded={brandingExpanded}
+                onExpandedChange={setBrandingExpanded}
               />
             )}
 
@@ -453,7 +482,7 @@ export default function DashboardPage() {
                 selectedPaletteId={selectedPalette?.id ?? null}
                 onPreviewPalette={previewPalette}
                 onSave={saveColors}
-                onBack={() => setMainView("dashboard")}
+                onBack={returnToBranding}
                 saving={savingColors}
                 errorMessage={colorsError}
               />
@@ -463,7 +492,7 @@ export default function DashboardPage() {
               <LogoPanel
                 artistId={profile.id}
                 selectedLogoId={selectedLogoId}
-                onBack={() => setMainView("dashboard")}
+                onBack={returnToBranding}
                 onSaved={(logo) => {
                   setSelectedLogoId(logo.id)
                   setSelectedLogoUrl(logo.image_url)
@@ -488,7 +517,7 @@ export default function DashboardPage() {
                 savedLongBio={brandingLongBio}
                 savedInterview={bioInterview}
                 savedGenerationLog={biographyGenerationLog}
-                onBack={() => setMainView("dashboard")}
+                onBack={returnToBranding}
                 onSaved={({ shortBio, longBio, interview, generationLog }) => {
                   const nextShortBio = shortBio ?? brandingShortBio
                   const nextLongBio = longBio ?? brandingLongBio
@@ -507,6 +536,20 @@ export default function DashboardPage() {
                 }}
                 onShortBioAccepted={(shortBio) => {
                   setProfile((currentProfile) => currentProfile ? { ...currentProfile, short_bio: shortBio } : currentProfile)
+                }}
+              />
+            )}
+
+            {assessmentCompleted && mainView === "banner" && profile.id && (
+              <ArtistBannerPanel
+                artistId={profile.id}
+                userId={profile.user_id}
+                selectedBannerId={selectedBannerId}
+                onBack={returnToBranding}
+                onSaved={(banner) => {
+                  setSelectedBannerId(banner.id)
+                  setSelectedBannerUrl(banner.public_url)
+                  setMainView("dashboard")
                 }}
               />
             )}

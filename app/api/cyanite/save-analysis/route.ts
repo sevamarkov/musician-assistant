@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
+import { runLyricsExtraction } from "@/lib/lyrics-extraction"
 import { saveTrackAnalysisWithClient } from "@/lib/track-analysis"
 import { CyaniteAudioAnalysisV7Result, Json, TrackAnalysis } from "@/types/track-analysis"
 
@@ -478,14 +479,16 @@ async function saveAnalysis(request: NextRequest) {
     releaseId,
     supabase,
   })
+  const lyricsSave = await runLyricsExtraction(playlistSave.trackAnalysis ?? savedTrackAnalysis)
 
   return NextResponse.json({
     success: true,
     libraryTrackId: cyaniteLibraryTrackId,
     releaseId,
-    trackAnalysis: playlistSave.trackAnalysis ?? savedTrackAnalysis,
+    trackAnalysis: lyricsSave.trackAnalysis ?? playlistSave.trackAnalysis ?? savedTrackAnalysis,
     playlistMatches: playlistSave.playlistMatches,
     playlistMatchesError: playlistSave.error,
+    lyricsError: lyricsSave.error,
   })
 }
 

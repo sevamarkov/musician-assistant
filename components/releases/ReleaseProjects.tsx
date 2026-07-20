@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { FormEvent, useRef, useState } from "react"
+import { FormEvent, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   RELEASE_AUDIO_BUCKET,
@@ -14,6 +14,18 @@ import {
 } from "@/lib/releases"
 import { supabase } from "@/lib/supabase"
 import { ReleaseProject } from "@/types/release"
+
+type ReleaseTaskStatusContext = {
+  release_id: string
+  task_code: string | null
+  task_type: string | null
+  status: string | null
+  sort_order: number | null
+  due_date: string | null
+  milestone_number: number | null
+  milestone_name: string | null
+  depends_on_task_code: string | null
+}
 
 type ReleaseProjectsProps = {
   userId: string
@@ -43,6 +55,48 @@ export default function ReleaseProjects({
   const [formError, setFormError] = useState("")
   const [deleteError, setDeleteError] = useState("")
   const [deletingReleaseId, setDeletingReleaseId] = useState<string | null>(null)
+  const [releaseStatusLabels, setReleaseStatusLabels] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    let active = true
+    const releaseIds = releases.map((release) => release.id)
+
+    if (releaseIds.length === 0) {
+      const timer = window.setTimeout(() => {
+        setReleaseStatusLabels({})
+      }, 0)
+      return () => {
+        window.clearTimeout(timer)
+        active = false
+      }
+    }
+
+    const loadReleaseTaskStatuses = async () => {
+      const { data, error } = await supabase
+        .from("release_tasks")
+        .select("release_id, task_code, task_type, status, sort_order, due_date, milestone_number, milestone_name, depends_on_task_code")
+        .eq("user_id", userId)
+        .in("release_id", releaseIds)
+        .order("due_date", { ascending: true })
+        .order("sort_order", { ascending: true })
+
+      if (!active) return
+
+      if (error) {
+        console.warn("Could not load release task statuses:", error.message)
+        setReleaseStatusLabels({})
+        return
+      }
+
+      setReleaseStatusLabels(buildReleaseStatusLabels((data ?? []) as ReleaseTaskStatusContext[]))
+    }
+
+    loadReleaseTaskStatuses()
+
+    return () => {
+      active = false
+    }
+  }, [releases, userId])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -386,26 +440,29 @@ export default function ReleaseProjects({
               <Link href={`/dashboard/releases/${release.slug}`} className="min-w-0 flex-1">
                 <h3 className="truncate text-lg font-semibold text-white">{release.title}</h3>
               </Link>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="rounded-full border border-white/15 bg-slate-950/70 px-2.5 py-1 text-xs font-medium capitalize text-slate-200">
-                  {release.status || "draft"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => deleteRelease(release)}
-                  disabled={deletingReleaseId === release.id}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-300/25 bg-red-500/10 text-red-200 transition hover:border-red-300/45 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                  aria-label={`Delete ${release.title}`}
-                  title="Delete release project"
-                >
-                  <TrashIcon />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => deleteRelease(release)}
+                disabled={deletingReleaseId === release.id}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-red-300/25 bg-red-500/10 text-red-200 transition hover:border-red-300/45 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                aria-label={`Delete ${release.title}`}
+                title="Delete release project"
+              >
+                <TrashIcon />
+              </button>
             </div>
             <dl className="mt-5 space-y-3 text-sm">
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-slate-400">Release date</dt>
                 <dd className="text-right text-slate-100">{formatReleaseDate(release.release_date)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-400">Status</dt>
+                <dd className="text-right">
+                  <span className="rounded-full border border-white/15 bg-slate-950/70 px-2.5 py-1 text-xs font-medium capitalize text-slate-200">
+                    {releaseStatusLabels[release.id] ?? formatReleaseStatusLabel(release.status)}
+                  </span>
+                </dd>
               </div>
             </dl>
             <Link href={`/dashboard/releases/${release.slug}`} className="mt-5 inline-flex text-xs font-semibold uppercase tracking-[0.18em] text-[var(--brand-accent,#FFD84D)]">
@@ -429,6 +486,63 @@ function TrashIcon() {
       <path d="M14 11v6" />
     </svg>
   )
+}
+
+function buildReleaseStatusLabels(tasks: ReleaseTaskStatusContext[]): Record<string, string> {
+  const tasksByRelease = tasks.reduce<Record<string, ReleaseTaskStatusContext[]>>((groups, task) => {
+    const releaseTasks = groups[task.release_id] ?? []
+    return {
+      ...groups,
+      [task.release_id]: [...releaseTasks, task],
+    }
+  }, {})
+
+  return Object.fromEntries(
+    Object.entries(tasksByRelease).flatMap(([releaseId, releaseTasks]) => {
+      const nextTask = getNextAvailableTask(releaseTasks)
+      const label = nextTask?.milestone_name?.trim()
+
+      return label ? [[releaseId, stripMilestonePrefix(label)]] : []
+    })
+  )
+}
+
+function getNextAvailableTask(tasks: ReleaseTaskStatusContext[]): ReleaseTaskStatusContext | null {
+  const taskByCode = new Map(
+    tasks
+      .filter((task) => task.task_code)
+      .map((task) => [task.task_code as string, task])
+  )
+
+  return [...tasks]
+    .filter((task) => task.status !== "completed")
+    .filter((task) => task.task_type !== "automatic")
+    .filter((task) => {
+      if (!task.depends_on_task_code) return true
+      return taskByCode.get(task.depends_on_task_code)?.status === "completed"
+    })
+    .sort(compareReleaseTasks)[0] ?? null
+}
+
+function compareReleaseTasks(a: ReleaseTaskStatusContext, b: ReleaseTaskStatusContext): number {
+  return compareNullableDate(a.due_date, b.due_date) ||
+    (a.milestone_number ?? Number.MAX_SAFE_INTEGER) - (b.milestone_number ?? Number.MAX_SAFE_INTEGER) ||
+    (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER)
+}
+
+function compareNullableDate(a: string | null, b: string | null): number {
+  if (a && b) return a.localeCompare(b)
+  if (a) return -1
+  if (b) return 1
+  return 0
+}
+
+function stripMilestonePrefix(value: string): string {
+  return value.replace(/^\s*\d+[\).\s-]+/, "").trim()
+}
+
+function formatReleaseStatusLabel(value: string | null | undefined): string {
+  return stripMilestonePrefix(value || "draft")
 }
 
 function formatLocalDate(date: Date): string {

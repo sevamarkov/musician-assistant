@@ -224,7 +224,6 @@ export async function POST(request: NextRequest) {
           artist_id: artistId,
           image_url: publicUrl,
           prompt: generatedPrompt,
-          is_selected: false,
         })
         .select()
         .single()

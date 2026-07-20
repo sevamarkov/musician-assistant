@@ -1,9 +1,10 @@
 "use client"
 
+import Image from "next/image"
 import { FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import type { User } from "@supabase/supabase-js"
-import { BadgeCheck, Camera, MapPin, Music2, Sparkles, UserRound } from "lucide-react"
+import { BadgeCheck, Camera, MapPin, Sparkles, UserRound } from "lucide-react"
 import { ARTIST_TYPES, GENRE_GROUPS, buildAvatarPath } from "@/lib/artists"
 import { supabase } from "@/lib/supabase"
 import { validateImageUpload } from "@/lib/uploads"
@@ -174,11 +175,15 @@ export default function OnboardingPage() {
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_16%_8%,rgba(0,245,255,0.22),transparent_28%),radial-gradient(circle_at_84%_18%,rgba(255,216,77,0.14),transparent_28%),linear-gradient(135deg,#07111F_0%,#0A0D17_54%,#140A18_100%)]" />
         <div className="relative z-10 mx-auto grid max-w-6xl gap-8 lg:grid-cols-[0.86fr_1.14fr] lg:items-start">
           <aside className="lg:sticky lg:top-8">
-            <div className="inline-flex items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-200/25 bg-cyan-300/12 text-cyan-200 shadow-[0_0_28px_rgba(0,245,255,0.18)]">
-                <Music2 className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="text-xl font-semibold tracking-tight text-white">ReleaseBud</span>
+            <div className="inline-flex items-center">
+              <Image
+                src="/releasebud-logo.png"
+                alt="ReleaseBud"
+                width={180}
+                height={42}
+                priority
+                className="h-11 w-auto"
+              />
             </div>
             <p className="mt-10 inline-flex rounded-full border border-cyan-200/25 bg-cyan-300/10 px-4 py-2 text-sm font-semibold text-cyan-100">Artist setup</p>
             <h1 className="mt-6 text-4xl font-semibold leading-tight tracking-tight text-white sm:text-5xl">Tell ReleaseBud who you are as an artist.</h1>

@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
+import { runLyricsExtraction } from "@/lib/lyrics-extraction"
 import { saveTrackAnalysisWithClient } from "@/lib/track-analysis"
 import { CyaniteAudioAnalysisV7Result } from "@/types/track-analysis"
 
@@ -355,11 +356,12 @@ async function persistFinishedAnalysisIfPossible(
       return
     }
 
-    await saveTrackAnalysisWithClient(
+    const savedAnalysis = await saveTrackAnalysisWithClient(
       supabase,
       trackResult.externalId,
       analysisResult.result as CyaniteAudioAnalysisV7Result
     )
+    await runLyricsExtraction(savedAnalysis)
   } catch (error) {
     console.error("Cyanite deep analysis: persistence failed", {
       libraryTrackId,

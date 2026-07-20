@@ -95,6 +95,7 @@ export default function MusicianAssessmentFlow({ userId, artistName, onCompletio
   const [customPlacementInput, setCustomPlacementInput] = useState("")
   const [softError, setSoftError] = useState("")
   const [saving, setSaving] = useState(false)
+  const [completedReviewOpen, setCompletedReviewOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -258,10 +259,28 @@ export default function MusicianAssessmentFlow({ userId, artistName, onCompletio
   if (data.completed) {
     return (
       <AssessmentCompleteItem
-        onEditResponses={() => {
-          setData((prev) => ({ ...prev, completed: false, currentStep: FINAL_REVIEW_STEP }))
+        data={{ ...data, currentStep: FINAL_REVIEW_STEP }}
+        artistName={artistName}
+        expanded={completedReviewOpen}
+        saving={saving}
+        softError={softError}
+        search={search}
+        setSearch={setSearch}
+        customTopicInput={customTopicInput}
+        setCustomTopicInput={setCustomTopicInput}
+        customPlacementInput={customPlacementInput}
+        setCustomPlacementInput={setCustomPlacementInput}
+        visibleThemes={visibleThemes}
+        toggleFromList={toggleFromList}
+        toggleInstrument={toggleInstrument}
+        toggleBranding={toggleBranding}
+        setData={setData}
+        onExpandedChange={setCompletedReviewOpen}
+        onBack={() => {
+          setData((prev) => ({ ...prev, completed: false, currentStep: FINAL_REVIEW_STEP - 1 }))
           onCompletionChange?.(false)
         }}
+        onFinish={complete}
       />
     )
   }
@@ -633,30 +652,102 @@ function StepContent(props: {
   )
 }
 
-function AssessmentCompleteItem({ onEditResponses }: { onEditResponses: () => void }) {
+function AssessmentCompleteItem({
+  data,
+  artistName,
+  expanded,
+  saving,
+  softError,
+  search,
+  setSearch,
+  customTopicInput,
+  setCustomTopicInput,
+  customPlacementInput,
+  setCustomPlacementInput,
+  visibleThemes,
+  toggleFromList,
+  toggleInstrument,
+  toggleBranding,
+  setData,
+  onExpandedChange,
+  onBack,
+  onFinish,
+}: {
+  data: MusicianAssessmentData
+  artistName: string
+  expanded: boolean
+  saving: boolean
+  softError: string
+  search: string
+  setSearch: (v: string) => void
+  customTopicInput: string
+  setCustomTopicInput: (v: string) => void
+  customPlacementInput: string
+  setCustomPlacementInput: (v: string) => void
+  visibleThemes: string[]
+  toggleFromList: (field: "instruments" | "brandingAssets" | "musicActivities" | "musicThemes" | "placementFits", value: string) => void
+  toggleInstrument: (value: string) => void
+  toggleBranding: (value: string) => void
+  setData: React.Dispatch<React.SetStateAction<MusicianAssessmentData>>
+  onExpandedChange: (expanded: boolean) => void
+  onBack: () => void
+  onFinish: () => void
+}) {
   return (
-    <div className="rounded-2xl border border-[var(--brand-accent)]/25 bg-[var(--brand-accent)]/10 p-4 shadow-[0_20px_60px_rgba(0,0,0,0.25)] backdrop-blur">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <details
+      open={expanded}
+      onToggle={(event) => onExpandedChange(event.currentTarget.open)}
+      className="group rounded-2xl border border-[var(--brand-accent)]/20 bg-white/5 shadow-[0_16px_45px_rgba(0,0,0,0.22)] backdrop-blur"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4">
         <div className="flex items-center gap-3">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--brand-accent)]/40 bg-[var(--brand-accent)]/20 text-[var(--brand-accent)]">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--brand-accent)] text-[var(--brand-accent-foreground)]">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5">
               <path d="m5 12 4 4L19 6" />
             </svg>
           </span>
           <div>
-            <p className="text-sm font-medium text-slate-100">Artist assessment completed</p>
-            <p className="text-xs text-slate-300">Your responses are saved and ready for personalization.</p>
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Artist Assessment completed</p>
+            <h2 className="text-base font-semibold text-white">Your responses are ready</h2>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onEditResponses}
-          className="rounded-xl border border-[var(--brand-accent)]/40 bg-[var(--brand-accent)]/15 px-4 py-2 text-sm font-medium text-slate-100 hover:bg-[var(--brand-accent)]/25"
-        >
-          Edit responses
-        </button>
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition group-open:rotate-180" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.25">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </summary>
+
+      <div className="border-t border-white/10 px-5 pb-5 pt-5">
+        <StepContent
+          data={data}
+          artistName={artistName}
+          search={search}
+          setSearch={setSearch}
+          customTopicInput={customTopicInput}
+          setCustomTopicInput={setCustomTopicInput}
+          customPlacementInput={customPlacementInput}
+          setCustomPlacementInput={setCustomPlacementInput}
+          toggleFromList={toggleFromList}
+          toggleInstrument={toggleInstrument}
+          toggleBranding={toggleBranding}
+          setData={setData}
+          visibleThemes={visibleThemes}
+        />
+
+        <div className="mt-6 border-t border-white/10 pt-4">
+          {softError && <p className="mb-3 text-sm text-amber-300">{softError}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button onClick={onBack} disabled={saving} className="rounded-xl border border-white/15 px-4 py-2 text-sm disabled:opacity-40">
+              Back
+            </button>
+            <button onClick={onFinish} disabled={saving} className="rounded-xl bg-[var(--brand-accent)] px-4 py-2 text-sm font-medium text-[var(--brand-accent-foreground)] transition hover:scale-[1.02] disabled:opacity-50">
+              {saving ? "Saving..." : "Finish"}
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
+    </details>
   )
 }
 

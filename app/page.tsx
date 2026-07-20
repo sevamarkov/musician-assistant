@@ -227,7 +227,7 @@ function HeroSection() {
           </p>
           <div className="mt-5 inline-flex flex-wrap items-center gap-3 rounded-full border border-amber-200/30 bg-amber-200/10 px-4 py-2 text-sm font-bold text-amber-100 shadow-[0_0_32px_rgba(251,191,36,0.12)]">
             <PartyPopper className="h-4 w-4" aria-hidden="true" />
-            Grand Opening: Tuesday, July 21, 2026
+            Grand Opening: Tuesday, August 4, 2026
           </div>
           <h1 className="mt-7 max-w-[42rem] text-4xl font-semibold leading-[1.04] tracking-tight text-white sm:text-5xl lg:text-[3.55rem] xl:text-[3.25rem] 2xl:text-[3.45rem]">
             ReleaseBud: AI-Powered Music Release & Promotion Assistant for Independent Artists
@@ -274,7 +274,7 @@ function ReleaseDashboardVisual() {
         <div className="mt-5 grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Launch date</p>
-            <p className="mt-2 text-2xl font-semibold text-white">Jul 21</p>
+            <p className="mt-2 text-2xl font-semibold text-white">Aug 4</p>
             <p className="mt-2 text-sm text-slate-400">23 days to release</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
@@ -471,7 +471,7 @@ function EarlyAccessSection() {
               </span>
               <div>
                 <p className="text-sm font-semibold uppercase tracking-[0.16em] text-amber-100">Grand Opening</p>
-                <p className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">Tuesday, July 21, 2026</p>
+                <p className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">Tuesday, August 4, 2026</p>
                 <p className="mt-2 text-sm leading-6 text-amber-50/80">
                   Early access signups will help shape the final stretch before ReleaseBud opens its doors.
                 </p>

@@ -25,6 +25,9 @@ const GENRE_DESCRIPTIONS: Record<string, string> = {
   universal: "Flexible creator palettes that work across genres and platforms.",
 }
 
+const SECONDARY_BUTTON_CLASS =
+  "inline-flex items-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-100 transition hover:border-white/25 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+
 export default function ColorSchemePicker({
   genres,
   selectedPaletteId,
@@ -41,7 +44,7 @@ export default function ColorSchemePicker({
   return (
     <section className="space-y-6">
       <div className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
-        <button type="button" onClick={onBack} className="mb-5 text-sm text-slate-300 hover:text-white">
+        <button type="button" onClick={onBack} className={`mb-5 ${SECONDARY_BUTTON_CLASS}`}>
           Back to Branding
         </button>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Choose Your Color Scheme</p>

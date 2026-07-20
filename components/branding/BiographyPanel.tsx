@@ -85,6 +85,9 @@ export type BioInterviewData = {
 
 type SectionId = keyof Omit<BioInterviewData, "mode">
 
+const SECONDARY_BUTTON_CLASS =
+  "inline-flex items-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-100 transition hover:border-white/25 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+
 const DEFAULT_INTERVIEW: BioInterviewData = {
   mode: "interview",
   artistBasics: {
@@ -354,7 +357,7 @@ export default function BiographyPanel({
   if (mode === "choice") {
     return (
       <section className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
-        <button type="button" onClick={onBack} className="mb-5 text-sm text-slate-300 hover:text-white">
+        <button type="button" onClick={onBack} className={`mb-5 ${SECONDARY_BUTTON_CLASS}`}>
           Back to Branding
         </button>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Biography</p>
@@ -382,7 +385,7 @@ export default function BiographyPanel({
   if (mode === "existing") {
     return (
       <section className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
-        <button type="button" onClick={() => setMode("choice")} className="mb-5 text-sm text-slate-300 hover:text-white">
+        <button type="button" onClick={() => setMode("choice")} className={`mb-5 ${SECONDARY_BUTTON_CLASS}`}>
           Back
         </button>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Biography</p>
@@ -405,8 +408,8 @@ export default function BiographyPanel({
         </div>
         {message && <p className="mt-4 text-sm text-amber-300">{message}</p>}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-          <button type="button" onClick={onBack} disabled={saving} className="rounded-xl border border-white/15 px-4 py-2 text-sm text-slate-200 disabled:opacity-50">
-            Cancel / Back to Dashboard
+          <button type="button" onClick={onBack} disabled={saving} className={SECONDARY_BUTTON_CLASS}>
+            Back to Branding
           </button>
           <button type="button" onClick={saveExistingBio} disabled={saving} className="rounded-xl bg-[var(--brand-accent)] px-4 py-2 text-sm font-medium text-[var(--brand-accent-foreground)] disabled:opacity-50">
             {saving ? "Saving..." : "Save Bio"}
@@ -419,6 +422,22 @@ export default function BiographyPanel({
   if (mode === "complete") {
     return (
       <section className="rounded-3xl border border-[var(--brand-accent)]/20 bg-[var(--brand-accent)]/10 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
+        <div className="mb-5 flex flex-wrap gap-2">
+          <button type="button" onClick={onBack} disabled={isGenerating || saving} className={SECONDARY_BUTTON_CLASS}>
+            Back to Branding
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("interview")
+              setQuestionIndex(0)
+            }}
+            disabled={isGenerating || saving}
+            className={SECONDARY_BUTTON_CLASS}
+          >
+            Rework Interview Answers
+          </button>
+        </div>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--brand-accent)]">Biography</p>
         <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white">Your biography drafts</h2>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-300">
@@ -463,22 +482,7 @@ export default function BiographyPanel({
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--brand-accent)]/15 pt-4">
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={onBack} disabled={isGenerating || saving} className="rounded-xl border border-[var(--brand-accent)]/30 px-4 py-2 text-sm text-slate-100 disabled:opacity-50">
-              Back to Dashboard
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode("interview")
-                setQuestionIndex(0)
-              }}
-              disabled={isGenerating || saving}
-              className="rounded-xl border border-[var(--brand-accent)]/30 px-4 py-2 text-sm text-slate-100 disabled:opacity-50"
-            >
-              Rework Interview Answers
-            </button>
-          </div>
+          <span className="text-sm text-slate-300">Save your final wording when both drafts look right.</span>
           <button type="button" onClick={saveBioEdits} disabled={isGenerating || saving} className="rounded-xl bg-[var(--brand-accent)] px-4 py-2 text-sm font-medium text-[var(--brand-accent-foreground)] disabled:opacity-50">
             {saving ? "Saving..." : "Save Edits"}
           </button>
@@ -490,8 +494,8 @@ export default function BiographyPanel({
   return (
     <section className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.3)] backdrop-blur md:p-7">
       <div className="mb-5">
-        <button type="button" onClick={onBack} className="mb-5 text-sm text-slate-300 hover:text-white">
-          Cancel / Back to Dashboard
+        <button type="button" onClick={onBack} className={`mb-5 ${SECONDARY_BUTTON_CLASS}`}>
+          Back to Branding
         </button>
         <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-wider text-slate-300">
           <span>{activeQuestion?.sectionTitle ?? "Biography Interview"}</span>

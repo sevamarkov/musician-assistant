@@ -7,19 +7,25 @@ import {
   Brush,
   CalendarDays,
   Camera,
+  Bookmark,
   CircleCheck,
   ClipboardList,
+  Download,
   FileAudio,
   Flag,
   Headphones,
   Heart,
   Image as ImageIcon,
   ListChecks,
+  Maximize2,
   Megaphone,
+  MessageCircle,
+  MoreHorizontal,
   Music,
   PenLine,
   Rocket,
   Search,
+  Send,
   Share2,
   Smile,
   Sparkles,
@@ -71,6 +77,8 @@ const PLAYLIST_PITCHING_TASK_CODES = ["spotify_editorial_pitch", "playlist_pitch
 const ALBUM_ART_TASK_CODE = "create_album_art"
 const BANNERS_TASK_CODE = "create_banners"
 const SPOTIFY_CANVAS_TASK_CODES = ["create_spotify_canvas", "spotify_canvas", "create_canvas"]
+const SOCIAL_CONTENT_IDEAS_TASK_CODES = ["social_content_ideas", "plan_social_content", "social_content_planning", "choose_social_content_ideas"]
+const SOCIAL_PUBLISHING_TASK_CODES = ["content_1", "content_2", "content_3", "content_4", "content_5", "content_6", "release_content", "post_release_1", "post_release_2", "post_release_3"]
 const RELEASE_ARTWORK_BUCKET = "release-artwork"
 const RELEASE_CANVAS_BUCKET = "release-canvas"
 const ALBUM_ART_CHIPS = [
@@ -198,6 +206,106 @@ type BannerOption = {
 type BannerGenerationResult = {
   options: BannerOption[]
   attemptsRemaining: number | null
+}
+
+type SocialContentOption = {
+  sourceIdeaId: string | null
+  sourceIdeaTitle: string
+  type: string
+  title: string
+  description: string
+  proposedScript: string
+}
+
+type SocialContentIdeaItem = {
+  slot: number
+  timeline_task_id: string
+  timeline_task_title: string
+  sectionTitle: string
+  phase: SocialContentPhase
+  purpose: string
+  selectedType: "generated" | "custom" | null
+  selectedOptionIndex: number | null
+  customText: string
+  options: SocialContentOption[]
+}
+
+type SocialContentPhase = "pre_release" | "release_day" | "post_release"
+
+type SocialContentIdeasState = {
+  version: 1
+  items: SocialContentIdeaItem[]
+}
+
+type SocialContentDisplayOverride = {
+  title: string
+  description: string | null
+}
+
+type SocialPublishingUserInput = {
+  source: "social_publishing_modal"
+  selectedIdea: {
+    title: string
+    description: string
+    contentType: string
+    goal: string
+  }
+  userNotes: string
+  preferredFormat: string
+}
+
+type SocialPublishingMockup = {
+  id: string
+  previewType: SocialMockupFormat
+  shotType?: "opening" | "middle" | "closing"
+  optionNumber?: number
+  sceneSource: string
+  prompt: string
+  imagePath: string
+  imageUrl: string
+  createdAt: string
+}
+
+type SocialMockupFormat = "reel" | "post"
+
+type SocialPublishingMockupPrompt = {
+  type: "opening" | "middle" | "closing" | "option_1" | "option_2" | "option_3"
+  sourceScene: string
+  prompt: string
+  includeText: boolean
+  textOverlay: string | null
+  assetReference: string | null
+}
+
+type SocialPublishingOutput = {
+  creativeBrief: {
+    goal: string
+    format: string
+    hook: string
+    audienceAngle: string
+    emotion: string
+    cta: string
+  }
+  script: {
+    sceneSuggestions: string
+    caption: string
+    onScreenText: string
+    voiceover: string
+    hashtags: string[]
+    postingNotes: string
+  }
+  visualDirection: {
+    assetRecommendation: string
+    composition: string
+    textPlacement: string
+    style: string
+    colors: string
+    ideogramPromptDraft: string
+  }
+  mockupVersion: number | null
+  mockupFormat: SocialMockupFormat | null
+  mockupPrompts: SocialPublishingMockupPrompt[]
+  mockups: SocialPublishingMockup[]
 }
 
 type SpotifyCanvasSourceType = "album_art" | "artist_photo" | "release_banner" | "text_prompt"
@@ -334,6 +442,7 @@ type TrackAnalysisEditableValues = {
   movement_tags: string[] | null
   musical_era_tag: string | null
   transformer_caption: string | null
+  lyrics_formatted: string | null
 }
 
 export default function ReleaseWorkspace({ initialRelease, brandColors }: ReleaseWorkspaceProps) {
@@ -353,13 +462,17 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [taskMessage, setTaskMessage] = useState("")
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null)
   const [analysisModalOpen, setAnalysisModalOpen] = useState(false)
+  const [analysisSummaryModalOpen, setAnalysisSummaryModalOpen] = useState(false)
+  const [visualsModalOpen, setVisualsModalOpen] = useState(false)
   const [trackAnalysis, setTrackAnalysis] = useState<TrackAnalysis | null>(null)
   const [trackAnalysisLoading, setTrackAnalysisLoading] = useState(false)
   const [trackAnalysisError, setTrackAnalysisError] = useState("")
   const [trackAnalysisSaving, setTrackAnalysisSaving] = useState(false)
+  const [lyricsRetrying, setLyricsRetrying] = useState(false)
   const [trackAnalysisMessage, setTrackAnalysisMessage] = useState("")
   const [reviewAnalysisTask, setReviewAnalysisTask] = useState<ReleaseTask | null>(null)
   const [artistPerspective, setArtistPerspective] = useState<ArtistPerspective>("solo")
+  const [artistName, setArtistName] = useState("Artist")
   const [artistPhotoUrl, setArtistPhotoUrl] = useState<string | null>(null)
   const [trackStoryModalOpen, setTrackStoryModalOpen] = useState(false)
   const [trackStoryTask, setTrackStoryTask] = useState<ReleaseTask | null>(null)
@@ -403,8 +516,26 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [spotifyCanvasSaving, setSpotifyCanvasSaving] = useState(false)
   const [spotifyCanvasError, setSpotifyCanvasError] = useState("")
   const [spotifyCanvasMessage, setSpotifyCanvasMessage] = useState("")
+  const [socialIdeasModalOpen, setSocialIdeasModalOpen] = useState(false)
+  const [socialIdeasTask, setSocialIdeasTask] = useState<ReleaseTask | null>(null)
+  const [socialIdeasSaving, setSocialIdeasSaving] = useState(false)
+  const [socialIdeasGeneratingKey, setSocialIdeasGeneratingKey] = useState<string | null>(null)
+  const [socialIdeasError, setSocialIdeasError] = useState("")
+  const [socialIdeasMessage, setSocialIdeasMessage] = useState("")
+  const [socialPublishingModalOpen, setSocialPublishingModalOpen] = useState(false)
+  const [socialPublishingTask, setSocialPublishingTask] = useState<ReleaseTask | null>(null)
+  const [socialPublishingSaving, setSocialPublishingSaving] = useState(false)
+  const [socialPublishingGenerating, setSocialPublishingGenerating] = useState(false)
+  const [socialPublishingMockupGenerating, setSocialPublishingMockupGenerating] = useState(false)
+  const [socialPublishingError, setSocialPublishingError] = useState("")
+  const [socialPublishingMessage, setSocialPublishingMessage] = useState("")
   const [releaseBannerUrl, setReleaseBannerUrl] = useState<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const audienceProfileSnapshotTask = useMemo(() => tasks.find((task) => isAudienceProfileTask(task)) ?? null, [tasks])
+  const audienceProfileSnapshot = useMemo(
+    () => parseAudienceProfile(audienceProfileSnapshotTask?.ai_output ?? null),
+    [audienceProfileSnapshotTask?.ai_output]
+  )
 
   const themeStyle = {
     "--release-primary": colors[0] ?? FALLBACK_COLORS[0],
@@ -579,13 +710,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     const loadArtistDetails = async () => {
       if (!release.artist_id) {
         setArtistPerspective("solo")
+        setArtistName("Artist")
         setArtistPhotoUrl(null)
         return
       }
 
       const { data, error } = await supabase
         .from("artists")
-        .select("artist_type, avatar_url")
+        .select("artist_name, artist_type, avatar_url")
         .eq("id", release.artist_id)
         .eq("user_id", release.user_id)
         .maybeSingle()
@@ -595,12 +727,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       if (error) {
         console.error("Could not load artist details:", error)
         setArtistPerspective("solo")
+        setArtistName("Artist")
         setArtistPhotoUrl(null)
         return
       }
 
       const artistType = typeof data?.artist_type === "string" ? data.artist_type.toLowerCase() : ""
       setArtistPerspective(artistType.includes("band") ? "band" : "solo")
+      setArtistName(typeof data?.artist_name === "string" && data.artist_name.trim() ? data.artist_name.trim() : "Artist")
       setArtistPhotoUrl(typeof data?.avatar_url === "string" ? data.avatar_url : null)
     }
 
@@ -725,6 +859,22 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   }
 
   const handleTaskToggle = async (task: ReleaseTask) => {
+    if (isSocialContentIdeasTask(task)) {
+      setSocialIdeasTask(task)
+      setSocialIdeasError("")
+      setSocialIdeasMessage("")
+      setSocialIdeasModalOpen(true)
+      return
+    }
+
+    if (isSocialPublishingTask(task)) {
+      setSocialPublishingTask(task)
+      setSocialPublishingError("")
+      setSocialPublishingMessage("")
+      setSocialPublishingModalOpen(true)
+      return
+    }
+
     if (isSpotifyCanvasTask(task)) {
       setSpotifyCanvasTask(task)
       setSpotifyCanvasError("")
@@ -949,6 +1099,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           movement_tags: updates.movement_tags,
           musical_era_tag: updates.musical_era_tag,
           transformer_caption: updates.transformer_caption,
+          lyrics_formatted: updates.lyrics_formatted,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "release_id" }
@@ -965,6 +1116,33 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
 
     setTrackAnalysis(data as TrackAnalysis)
     setTrackAnalysisMessage("Song analysis saved.")
+  }
+
+  const retryLyricsExtraction = async () => {
+    setLyricsRetrying(true)
+    setTrackAnalysisError("")
+    setTrackAnalysisMessage("")
+
+    const response = await fetch("/api/releases/lyrics/retry", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        releaseId: release.id,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setLyricsRetrying(false)
+
+    if (!response.ok || !result?.success || !result.trackAnalysis) {
+      setTrackAnalysisError(result?.error ?? "Could not retry lyrics extraction.")
+      return
+    }
+
+    setTrackAnalysis(result.trackAnalysis as TrackAnalysis)
+    setTrackAnalysisMessage(result.lyricsError ? `Lyrics retry finished with an issue: ${result.lyricsError}` : "Lyrics extraction updated.")
   }
 
   const completeReviewAnalysisTask = async () => {
@@ -1777,6 +1955,290 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setSpotifyCanvasTask(null)
   }
 
+  const generateSocialContentOptions = async ({
+    state,
+    item,
+    optionIndex,
+    optionCount = 1,
+  }: {
+    state: SocialContentIdeasState
+    item: SocialContentIdeaItem
+    optionIndex: number
+    optionCount?: number
+  }): Promise<SocialContentOption[]> => {
+    if (!socialIdeasTask) return []
+
+    const generationKey = optionCount > 1 ? `${item.timeline_task_id}:batch` : `${item.timeline_task_id}:${optionIndex}`
+    setSocialIdeasGeneratingKey(generationKey)
+    setSocialIdeasError("")
+    setSocialIdeasMessage("")
+
+    const displayedIdeaTitles = state.items
+      .flatMap((stateItem) => stateItem.options)
+      .map((option) => option.sourceIdeaTitle || option.title)
+      .filter(Boolean)
+
+    const response = await fetch("/api/releases/social-content-ideas/generate-option", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: socialIdeasTask.id,
+        timelineTaskId: item.timeline_task_id,
+        slot: item.slot,
+        purpose: item.purpose,
+        optionCount,
+        displayedIdeaTitles,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setSocialIdeasGeneratingKey(null)
+
+    const options = Array.isArray(result?.options) ? result.options : result?.option ? [result.option] : []
+
+    if (!response.ok || !result?.success || options.length === 0) {
+      setSocialIdeasError(result?.error ?? "Could not generate social content idea.")
+      return []
+    }
+
+    return options as SocialContentOption[]
+  }
+
+  const saveSocialContentIdeas = async (state: SocialContentIdeasState): Promise<ReleaseTask | null> => {
+    if (!socialIdeasTask) return null
+
+    setSocialIdeasSaving(true)
+    setSocialIdeasError("")
+    setSocialIdeasMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(state),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", socialIdeasTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSocialIdeasSaving(false)
+
+    if (error || !data) {
+      setSocialIdeasError(`Could not save social content ideas: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === updatedTask.id ? updatedTask : task
+    )))
+    setSocialIdeasTask(updatedTask)
+    setSocialIdeasMessage("Social content ideas saved.")
+    return updatedTask
+  }
+
+  const completeSocialContentIdeas = async (state: SocialContentIdeasState) => {
+    if (!socialIdeasTask) return
+
+    setSocialIdeasSaving(true)
+    setSocialIdeasError("")
+    setSocialIdeasMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        ai_output: JSON.stringify(state),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", socialIdeasTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSocialIdeasSaving(false)
+
+    if (error || !data) {
+      setSocialIdeasError(`Could not complete social content ideas: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => (
+      task.id === completedTask.id ? completedTask : task
+    )))
+    setSocialIdeasTask(completedTask)
+    setSocialIdeasMessage("Social content ideas completed.")
+    setSocialIdeasModalOpen(false)
+    setSocialIdeasTask(null)
+  }
+
+  const generateSocialPublishingContent = async ({
+    userNotes,
+    preferredFormat,
+  }: {
+    userNotes: string
+    preferredFormat: string
+  }): Promise<{ userInput: SocialPublishingUserInput; aiOutput: SocialPublishingOutput } | null> => {
+    if (!socialPublishingTask) return null
+
+    setSocialPublishingGenerating(true)
+    setSocialPublishingError("")
+    setSocialPublishingMessage("")
+
+    const response = await fetch("/api/releases/social-publishing/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        taskId: socialPublishingTask.id,
+        userNotes,
+        preferredFormat,
+      }),
+    })
+    const result = await response.json().catch(() => null)
+
+    setSocialPublishingGenerating(false)
+
+    if (!response.ok || !result?.success || !result.userInput || !result.aiOutput) {
+      setSocialPublishingError(result?.error ?? "Could not generate social publishing content.")
+      return null
+    }
+
+    setSocialPublishingMessage("Social publishing content generated.")
+    return {
+      userInput: result.userInput as SocialPublishingUserInput,
+      aiOutput: result.aiOutput as SocialPublishingOutput,
+    }
+  }
+
+  const saveSocialPublishingContent = async (
+    userInput: SocialPublishingUserInput,
+    aiOutput: SocialPublishingOutput
+  ): Promise<ReleaseTask | null> => {
+    if (!socialPublishingTask) return null
+
+    setSocialPublishingSaving(true)
+    setSocialPublishingError("")
+    setSocialPublishingMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: JSON.stringify(userInput),
+        ai_output: JSON.stringify(aiOutput),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", socialPublishingTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSocialPublishingSaving(false)
+
+    if (error || !data) {
+      setSocialPublishingError(`Could not save social publishing content: ${error?.message ?? "No task returned."}`)
+      return null
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => task.id === updatedTask.id ? updatedTask : task))
+    setSocialPublishingTask(updatedTask)
+    setSocialPublishingMessage("Social publishing content saved.")
+    return updatedTask
+  }
+
+  const generateSocialPublishingMockups = async (): Promise<{ aiOutput: SocialPublishingOutput; mockups: SocialPublishingMockup[] } | null> => {
+    if (!socialPublishingTask) return null
+
+    setSocialPublishingMockupGenerating(true)
+    setSocialPublishingError("")
+    setSocialPublishingMessage("")
+
+    let response: Response
+    let result: Record<string, unknown> | null
+
+    try {
+      response = await fetch("/api/release/content-mockups/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          taskId: socialPublishingTask.id,
+        }),
+      })
+      result = await response.json().catch(() => null)
+    } catch (error) {
+      setSocialPublishingMockupGenerating(false)
+      setSocialPublishingError(error instanceof Error ? `Could not generate social content mockups: ${error.message}` : "Could not generate social content mockups.")
+      return null
+    }
+
+    setSocialPublishingMockupGenerating(false)
+
+    if (!response.ok || !result?.success || !result.aiOutput || !Array.isArray(result.mockups)) {
+      setSocialPublishingError(typeof result?.error === "string" ? result.error : "Could not generate social content mockups.")
+      return null
+    }
+
+    if (result.task) {
+      const updatedTask = result.task as ReleaseTask
+      setTasks((currentTasks) => currentTasks.map((task) => task.id === updatedTask.id ? updatedTask : task))
+      setSocialPublishingTask(updatedTask)
+    }
+
+    setSocialPublishingMessage("Social content mockups generated.")
+    return {
+      aiOutput: result.aiOutput as SocialPublishingOutput,
+      mockups: result.mockups as SocialPublishingMockup[],
+    }
+  }
+
+  const completeSocialPublishingContent = async (
+    userInput: SocialPublishingUserInput,
+    aiOutput: SocialPublishingOutput
+  ) => {
+    if (!socialPublishingTask) return
+
+    setSocialPublishingSaving(true)
+    setSocialPublishingError("")
+    setSocialPublishingMessage("")
+
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        user_input: JSON.stringify(userInput),
+        ai_output: JSON.stringify(aiOutput),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", socialPublishingTask.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setSocialPublishingSaving(false)
+
+    if (error || !data) {
+      setSocialPublishingError(`Could not complete social publishing task: ${error?.message ?? "No task returned."}`)
+      return
+    }
+
+    const completedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((task) => task.id === completedTask.id ? completedTask : task))
+    setSocialPublishingTask(completedTask)
+    setSocialPublishingMessage("Social publishing task completed.")
+    setSocialPublishingModalOpen(false)
+    setSocialPublishingTask(null)
+  }
+
   const cleanupSpotifyCanvasFiles = async (storagePaths: string[]) => {
     if (storagePaths.length === 0) return
 
@@ -1820,12 +2282,13 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
         onSelectDate={saveReleaseDate}
         onToggleAudio={toggleAudioPlayback}
         onOpenSongAnalysis={() => {
-          setAnalysisModalOpen(true)
+          setAnalysisSummaryModalOpen(true)
           setTrackAnalysisMessage("")
           if (!trackAnalysis && !trackAnalysisLoading) {
             loadTrackAnalysis()
           }
         }}
+        onOpenVisuals={() => setVisualsModalOpen(true)}
       />
 
       <div className="mx-auto w-full max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
@@ -1838,6 +2301,29 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           onTaskToggle={handleTaskToggle}
         />
       </div>
+
+      {analysisSummaryModalOpen && (
+        <SongAnalysisSnapshotModal
+          releaseTitle={release.title}
+          analysis={trackAnalysis}
+          audienceProfile={audienceProfileSnapshot}
+          audienceProfileAvailable={hasAudienceProfileContent(audienceProfileSnapshot)}
+          loading={trackAnalysisLoading}
+          errorMessage={trackAnalysisError}
+          onClose={() => setAnalysisSummaryModalOpen(false)}
+          onReload={loadTrackAnalysis}
+        />
+      )}
+
+      {visualsModalOpen && (
+        <ReleaseVisualsModal
+          release={release}
+          tasks={tasks}
+          artworkUrl={releaseArtworkUrl}
+          releaseBannerUrl={releaseBannerUrl}
+          onClose={() => setVisualsModalOpen(false)}
+        />
+      )}
 
       {analysisModalOpen && (
         <SongAnalysisModal
@@ -1854,6 +2340,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           }}
           onReload={loadTrackAnalysis}
           onSave={saveTrackAnalysisEdits}
+          onRetryLyrics={retryLyricsExtraction}
+          lyricsRetrying={lyricsRetrying}
           onReviewCompleted={completeReviewAnalysisTask}
         />
       )}
@@ -1986,6 +2474,48 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           onComplete={completeSpotifyCanvas}
         />
       )}
+
+      {socialIdeasModalOpen && socialIdeasTask && (
+        <SocialContentIdeasModal
+          task={socialIdeasTask}
+          tasks={tasks}
+          release={release}
+          saving={socialIdeasSaving}
+          generatingKey={socialIdeasGeneratingKey}
+          errorMessage={socialIdeasError}
+          successMessage={socialIdeasMessage}
+          onClose={() => {
+            setSocialIdeasModalOpen(false)
+            setSocialIdeasTask(null)
+          }}
+          onGenerateOptions={generateSocialContentOptions}
+          onSave={saveSocialContentIdeas}
+          onComplete={completeSocialContentIdeas}
+        />
+      )}
+
+      {socialPublishingModalOpen && socialPublishingTask && (
+        <SocialPublishingTaskModal
+          task={socialPublishingTask}
+          tasks={tasks}
+          release={release}
+          artistName={artistName}
+          artistPhotoUrl={artistPhotoUrl}
+          saving={socialPublishingSaving}
+          generating={socialPublishingGenerating}
+          generatingMockups={socialPublishingMockupGenerating}
+          errorMessage={socialPublishingError}
+          successMessage={socialPublishingMessage}
+          onClose={() => {
+            setSocialPublishingModalOpen(false)
+            setSocialPublishingTask(null)
+          }}
+          onGenerate={generateSocialPublishingContent}
+          onGenerateMockups={generateSocialPublishingMockups}
+          onSave={saveSocialPublishingContent}
+          onComplete={completeSocialPublishingContent}
+        />
+      )}
     </main>
   )
 }
@@ -2006,6 +2536,7 @@ function ReleaseBanner({
   onSelectDate,
   onToggleAudio,
   onOpenSongAnalysis,
+  onOpenVisuals,
 }: {
   release: ReleaseProject
   datePickerOpen: boolean
@@ -2022,6 +2553,7 @@ function ReleaseBanner({
   onSelectDate: (value: string) => void
   onToggleAudio: () => void
   onOpenSongAnalysis: () => void
+  onOpenVisuals: () => void
 }) {
   const hasReleaseDate = Boolean(release.release_date)
   const bannerStyle = {
@@ -2075,13 +2607,22 @@ function ReleaseBanner({
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-200/80">Release Project</p>
               <h1 className="release-title mt-2 max-w-3xl truncate font-semibold text-white">{release.title}</h1>
-              <button
-                type="button"
-                onClick={onOpenSongAnalysis}
-                className="mt-3 inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
-              >
-                Song Analysis
-              </button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSongAnalysis}
+                  className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
+                >
+                  Song Analysis
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenVisuals}
+                  className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
+                >
+                  Visuals
+                </button>
+              </div>
               {audioError && <p className="mt-2 max-w-md text-xs text-red-200">{audioError}</p>}
             </div>
           </div>
@@ -2181,6 +2722,455 @@ function ReleaseBanner({
   )
 }
 
+type ReleaseVisualAsset = {
+  id: string
+  title: string
+  description: string
+  type: "image" | "video"
+  previewUrl: string | null
+  storagePath: string | null
+  downloadUrl: string | null
+  aspectClass: string
+  emptyText: string
+}
+
+function ReleaseVisualsModal({
+  release,
+  tasks,
+  artworkUrl,
+  releaseBannerUrl,
+  onClose,
+}: {
+  release: ReleaseProject
+  tasks: ReleaseTask[]
+  artworkUrl: string | null
+  releaseBannerUrl: string | null
+  onClose: () => void
+}) {
+  const [expandedAsset, setExpandedAsset] = useState<ReleaseVisualAsset | null>(null)
+  const albumArtTask = tasks.find((task) => task.task_code === ALBUM_ART_TASK_CODE)
+  const bannerTask = tasks.find((task) => task.task_code === BANNERS_TASK_CODE)
+  const canvasTask = tasks.find((task) => isSpotifyCanvasTask(task))
+  const userInputCanvasState = parseSpotifyCanvasState(canvasTask?.user_input ?? null)
+  const aiOutputCanvasState = parseSpotifyCanvasState(canvasTask?.ai_output ?? null)
+  const canvasState = userInputCanvasState.generatedCanvasItems.length > 0 ? userInputCanvasState : aiOutputCanvasState
+  const selectedCanvas = canvasState.generatedCanvasItems.find((item) => item.taskId === canvasState.selectedGeneratedCanvasTaskId) ?? canvasState.generatedCanvasItems[0] ?? null
+  const [signedCanvasPreview, setSignedCanvasPreview] = useState<{ storagePath: string; url: string } | null>(null)
+
+  useEffect(() => {
+    let active = true
+
+    if (!selectedCanvas?.storagePath) {
+      return () => {
+        active = false
+      }
+    }
+
+    const storagePath = selectedCanvas.storagePath
+    supabase.storage
+      .from(RELEASE_CANVAS_BUCKET)
+      .createSignedUrl(storagePath, 60 * 60)
+      .then(({ data, error }) => {
+        if (!active) return
+
+        if (error) {
+          console.error("Could not load Spotify Canvas preview:", error.message)
+          return
+        }
+
+        setSignedCanvasPreview({
+          storagePath,
+          url: data.signedUrl,
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [selectedCanvas?.previewUrl, selectedCanvas?.storagePath])
+  const canvasPreviewUrl = selectedCanvas?.storagePath && signedCanvasPreview?.storagePath === selectedCanvas.storagePath
+    ? signedCanvasPreview.url
+    : selectedCanvas?.previewUrl ?? null
+
+  const assets: ReleaseVisualAsset[] = [
+    {
+      id: "album-art",
+      title: "Album Art",
+      description: "Selected cover artwork for this release.",
+      type: "image",
+      previewUrl: artworkUrl,
+      storagePath: albumArtTask?.ai_output?.trim() || null,
+      downloadUrl: albumArtTask?.ai_output?.trim()
+        ? buildArtworkDownloadUrl(release.id, albumArtTask.ai_output.trim(), `${release.slug || release.title}-album-art.webp`)
+        : null,
+      aspectClass: "aspect-square",
+      emptyText: "No album art selected yet.",
+    },
+    {
+      id: "release-banner",
+      title: "Release Banner",
+      description: "Selected wide banner for release promotion.",
+      type: "image",
+      previewUrl: releaseBannerUrl,
+      storagePath: bannerTask?.ai_output?.trim() || null,
+      downloadUrl: bannerTask?.ai_output?.trim()
+        ? buildArtworkDownloadUrl(release.id, bannerTask.ai_output.trim(), `${release.slug || release.title}-banner.webp`)
+        : null,
+      aspectClass: "aspect-video",
+      emptyText: "No release banner selected yet.",
+    },
+    {
+      id: "spotify-canvas",
+      title: "Spotify Canvas",
+      description: "Selected vertical Canvas video for Spotify.",
+      type: "video",
+      previewUrl: canvasPreviewUrl,
+      storagePath: selectedCanvas?.storagePath ?? null,
+      downloadUrl: selectedCanvas?.storagePath
+        ? buildCanvasDownloadUrl(release.id, selectedCanvas.storagePath, `${release.slug || release.title}-canvas.mp4`)
+        : null,
+      aspectClass: "aspect-[9/16]",
+      emptyText: selectedCanvas?.storagePath ? "Loading Spotify Canvas preview..." : "No Spotify Canvas selected yet.",
+    },
+  ]
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(90vh,840px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Visuals</p>
+                <h2 className="mt-1 truncate text-2xl font-semibold text-white">{release.title}</h2>
+                <p className="mt-2 text-sm text-slate-300">Chosen artwork, banner, and Spotify Canvas in one place.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            <div className="grid gap-5 lg:grid-cols-3">
+              {assets.map((asset) => (
+                <ReleaseVisualAssetCard
+                  key={asset.id}
+                  asset={asset}
+                  onExpand={() => asset.previewUrl && setExpandedAsset(asset)}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {expandedAsset && (
+        <ReleaseVisualExpandedViewer
+          asset={expandedAsset}
+          onClose={() => setExpandedAsset(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+function ReleaseVisualAssetCard({ asset, onExpand }: { asset: ReleaseVisualAsset; onExpand: () => void }) {
+  return (
+    <article className="rounded-2xl border border-white/12 bg-slate-950/70 p-4 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
+      <div className={`group relative overflow-hidden rounded-xl border border-white/10 bg-black ${asset.aspectClass}`}>
+        {asset.previewUrl ? (
+          asset.type === "video" ? (
+            <video src={asset.previewUrl} autoPlay muted loop playsInline className="h-full w-full object-cover" />
+          ) : (
+            <img src={asset.previewUrl} alt={asset.title} className="h-full w-full object-cover" />
+          )
+        ) : (
+          <div className="flex h-full w-full items-center justify-center p-6 text-center text-sm text-slate-500">
+            {asset.emptyText}
+          </div>
+        )}
+
+        {asset.previewUrl && (
+          <div className="absolute inset-0 flex items-center justify-center gap-3 bg-slate-950/0 opacity-100 transition group-hover:bg-slate-950/45 sm:opacity-0 sm:group-hover:opacity-100">
+            <button
+              type="button"
+              onClick={onExpand}
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-slate-950/80 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-slate-900"
+            >
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
+              Full size
+            </button>
+            {asset.downloadUrl && (
+              <a
+                href={asset.downloadUrl}
+                className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-slate-950/80 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-slate-900"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4">
+        <h3 className="text-lg font-semibold text-white">{asset.title}</h3>
+        <p className="mt-1 text-sm leading-6 text-slate-300">{asset.description}</p>
+      </div>
+    </article>
+  )
+}
+
+function ReleaseVisualExpandedViewer({ asset, onClose }: { asset: ReleaseVisualAsset; onClose: () => void }) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/88 p-4 backdrop-blur-md" onMouseDown={onClose}>
+      <div className="max-h-[94vh] w-full max-w-6xl overflow-y-auto rounded-2xl border border-white/12 bg-[#090D18] p-4 shadow-[0_30px_90px_rgba(0,0,0,0.6)]" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--release-accent)]">Full Size Preview</p>
+            <h3 className="mt-1 text-xl font-semibold text-white">{asset.title}</h3>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {asset.downloadUrl && (
+              <a
+                href={asset.downloadUrl}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download
+              </a>
+            )}
+            <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="flex justify-center rounded-2xl bg-black p-3">
+          {asset.type === "video" ? (
+            <video src={asset.previewUrl ?? ""} controls autoPlay muted loop playsInline className="max-h-[78vh] max-w-full rounded-xl object-contain" />
+          ) : (
+            <img src={asset.previewUrl ?? ""} alt={asset.title} className="max-h-[78vh] max-w-full rounded-xl object-contain" />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SongAnalysisSnapshotModal({
+  releaseTitle,
+  analysis,
+  audienceProfile,
+  audienceProfileAvailable,
+  loading,
+  errorMessage,
+  onClose,
+  onReload,
+}: {
+  releaseTitle: string
+  analysis: TrackAnalysis | null
+  audienceProfile: AudienceProfile
+  audienceProfileAvailable: boolean
+  loading: boolean
+  errorMessage: string
+  onClose: () => void
+  onReload: () => void
+}) {
+  const playlists = getPlaylistMatches(analysis?.playlist_matches).slice(0, 5)
+  const instruments = getInstrumentPresenceRows(analysis?.instrument_presence, false).slice(0, 12)
+  const coreStats = [
+    { label: "BPM", value: analysis?.bpm ? String(analysis.bpm) : "—" },
+    { label: "Key", value: analysis?.musical_key || "—" },
+    { label: "Energy", value: analysis?.energy_level || "—" },
+    { label: "Era", value: analysis?.musical_era_tag || "—" },
+  ]
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-5xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(90vh,820px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Song Intelligence Snapshot</p>
+                <h2 className="mt-1 truncate text-2xl font-semibold text-white">{releaseTitle}</h2>
+                <p className="mt-2 text-sm text-slate-300">Compact song analysis and audience profile summary.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {loading && <StatusPanel>Loading song analysis...</StatusPanel>}
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+
+            {!loading && !analysis && (
+              <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-5">
+                <h3 className="text-lg font-semibold text-white">No stored analysis yet</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-300">Retrieve track data first, then this snapshot will summarize the song and audience intelligence here.</p>
+                <button
+                  type="button"
+                  onClick={onReload}
+                  className="mt-4 rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-3 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+                >
+                  Check again
+                </button>
+              </div>
+            )}
+
+            {analysis && (
+              <div className="space-y-5">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {coreStats.map((stat) => (
+                    <SnapshotStat key={stat.label} label={stat.label} value={stat.value} />
+                  ))}
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]">
+                  <SnapshotSection title="Sound & Mood">
+                    <SnapshotChipList label="Genres" items={[...(analysis.genre_tags ?? []), ...(analysis.subgenre_tags ?? [])]} />
+                    <SnapshotChipList label="Moods" items={[...(analysis.mood_tags ?? []), ...(analysis.mood_advanced_tags ?? [])]} />
+                    <SnapshotTextLine label="Caption" value={analysis.transformer_caption} />
+                  </SnapshotSection>
+
+                  <SnapshotSection title="Voice & Character">
+                    <SnapshotTextLine label="Voice presence" value={analysis.voice_presence_profile} />
+                    <SnapshotTextLine label="Voice gender" value={analysis.predominant_voice_gender} />
+                    <SnapshotChipList label="Character" items={analysis.character_tags ?? []} />
+                    <SnapshotChipList label="Movement" items={analysis.movement_tags ?? []} />
+                  </SnapshotSection>
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <SnapshotSection title="Instruments">
+                    <div className="flex flex-wrap gap-2">
+                      {instruments.length > 0 ? instruments.map((item) => (
+                        <span key={item.name} className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs text-slate-200">
+                          {humanizeKey(item.name)}: {String(item.value)}
+                        </span>
+                      )) : (
+                        <p className="text-sm text-slate-400">No active instruments detected.</p>
+                      )}
+                    </div>
+                    <SnapshotChipList label="Instrument tags" items={analysis.instrument_tags ?? []} />
+                  </SnapshotSection>
+
+                  <SnapshotSection title="Playlist Matches">
+                    {playlists.length > 0 ? (
+                      <div className="space-y-2">
+                        {playlists.map((playlist, index) => (
+                          <div key={`${playlist.name}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.035] p-3">
+                            <p className="text-sm font-semibold text-white">{playlist.name || "Untitled playlist"}</p>
+                            {playlist.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-300">{playlist.description}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-slate-400">No playlist matches stored yet.</p>
+                    )}
+                  </SnapshotSection>
+                </div>
+
+                <SnapshotSection title="Audience Profile">
+                  {audienceProfileAvailable ? (
+                    <div className="space-y-4">
+                      <SnapshotTextLine label="Summary" value={audienceProfile.audience_summary} />
+                      <SnapshotTextLine label="Age range" value={audienceProfile.age_range} />
+                      <SnapshotChipList label="Personality" items={audienceProfile.listener_personality} />
+                      <SnapshotChipList label="Interests" items={audienceProfile.listener_interests} />
+                      <SnapshotChipList label="Emotions" items={audienceProfile.listener_emotions} />
+                      <SnapshotChipList label="Listening situations" items={audienceProfile.listening_situations} />
+                      <SnapshotChipList label="Similar artists" items={audienceProfile.similar_artists} />
+                      <SnapshotChipList label="Playlist keywords" items={audienceProfile.playlist_keywords} />
+                    </div>
+                  ) : (
+                    <p className="text-sm leading-6 text-slate-400">Audience profile has not been generated yet.</p>
+                  )}
+                </SnapshotSection>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function SnapshotStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+      <p className="mt-2 text-lg font-semibold text-white">{value}</p>
+    </div>
+  )
+}
+
+function SnapshotSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
+      <h3 className="text-sm font-semibold uppercase tracking-[0.16em] text-[var(--release-accent)]">{title}</h3>
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  )
+}
+
+function SnapshotTextLine({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <p className="text-sm leading-6 text-slate-300">
+      <span className="font-semibold text-white">{label}:</span> {value?.trim() || "—"}
+    </p>
+  )
+}
+
+function SnapshotChipList({ label, items }: { label: string; items: string[] }) {
+  const visibleItems = Array.from(
+    new Map(
+      items
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) => [item.toLowerCase(), item])
+    ).values()
+  ).slice(0, 14)
+
+  return (
+    <div>
+      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+      {visibleItems.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {visibleItems.map((item, index) => (
+            <span key={`${label}-${item}-${index}`} className="rounded-full border border-[var(--release-accent)]/25 bg-[color:var(--release-accent)]/10 px-3 py-1 text-xs font-medium text-slate-100">
+              {item}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-slate-500">—</p>
+      )}
+    </div>
+  )
+}
+
 function SongAnalysisModal({
   releaseTitle,
   analysis,
@@ -2192,18 +3182,22 @@ function SongAnalysisModal({
   onClose,
   onReload,
   onSave,
+  onRetryLyrics,
+  lyricsRetrying,
   onReviewCompleted,
 }: {
   releaseTitle: string
   analysis: TrackAnalysis | null
   loading: boolean
   saving: boolean
+  lyricsRetrying: boolean
   reviewTask: ReleaseTask | null
   errorMessage: string
   successMessage: string
   onClose: () => void
   onReload: () => void
   onSave: (updates: TrackAnalysisEditableValues) => void
+  onRetryLyrics: () => void
   onReviewCompleted: () => void
 }) {
   const [form, setForm] = useState(() => buildTrackAnalysisForm(analysis))
@@ -2248,6 +3242,7 @@ function SongAnalysisModal({
       movement_tags: parseTagInput(form.movement_tags),
       musical_era_tag: parseNullableString(form.musical_era_tag),
       transformer_caption: parseNullableString(form.transformer_caption),
+      lyrics_formatted: parseNullableString(form.lyrics_formatted),
     })
   }
 
@@ -2374,6 +3369,48 @@ function SongAnalysisModal({
 
                 <ModalSection title="Caption">
                   <CopyableTextarea label="Transformer Caption" value={form.transformer_caption} copied={copiedKey === "caption"} onCopy={() => copyText("caption", form.transformer_caption)} onChange={(value) => setForm({ ...form, transformer_caption: value })} minRows={4} />
+                </ModalSection>
+
+                <ModalSection title="Lyrics">
+                  {analysis.lyrics_status === "completed" ? (
+                    <CopyableTextarea
+                      label="Formatted Lyrics"
+                      value={form.lyrics_formatted}
+                      copied={copiedKey === "lyrics"}
+                      onCopy={() => copyText("lyrics", form.lyrics_formatted)}
+                      onChange={(value) => setForm({ ...form, lyrics_formatted: value })}
+                      minRows={12}
+                    />
+                  ) : analysis.lyrics_status === "skipped_no_vocals" ? (
+                    <p className="text-sm text-slate-300">No vocals detected.</p>
+                  ) : analysis.lyrics_status === "extracting" || analysis.lyrics_status === "formatting" ? (
+                    <StatusPanel>{analysis.lyrics_status === "formatting" ? "Formatting lyrics..." : "Extracting lyrics..."}</StatusPanel>
+                  ) : analysis.lyrics_status === "failed" ? (
+                    <div className="rounded-xl border border-amber-300/25 bg-amber-400/10 p-4">
+                      <p className="text-sm font-semibold text-amber-100">Lyrics extraction needs another try.</p>
+                      <p className="mt-2 text-sm leading-6 text-amber-50/85">{analysis.lyrics_error || "Something went wrong while extracting lyrics."}</p>
+                      <button
+                        type="button"
+                        onClick={onRetryLyrics}
+                        disabled={lyricsRetrying}
+                        className="mt-4 rounded-lg border border-amber-200/35 bg-amber-300/10 px-3 py-2 text-sm font-semibold text-amber-100 transition hover:bg-amber-300/15 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {lyricsRetrying ? "Retrying..." : "Retry lyrics extraction"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-white/10 bg-white/[0.035] p-4">
+                      <p className="text-sm text-slate-300">Lyrics extraction has not started yet.</p>
+                      <button
+                        type="button"
+                        onClick={onRetryLyrics}
+                        disabled={lyricsRetrying}
+                        className="mt-4 rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-3 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {lyricsRetrying ? "Starting..." : "Extract lyrics"}
+                      </button>
+                    </div>
+                  )}
                 </ModalSection>
 
                 <section className="rounded-2xl border border-white/12 bg-slate-950/70">
@@ -4789,10 +5826,858 @@ function TrackStoryModal({
   )
 }
 
-function ModalSection({ title, children }: { title: string; children: ReactNode }) {
+function SocialPublishingTaskModal({
+  task,
+  tasks,
+  release,
+  artistName,
+  artistPhotoUrl,
+  saving,
+  generating,
+  generatingMockups,
+  errorMessage,
+  successMessage,
+  onClose,
+  onGenerate,
+  onGenerateMockups,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  tasks: ReleaseTask[]
+  release: ReleaseProject
+  artistName: string
+  artistPhotoUrl: string | null
+  saving: boolean
+  generating: boolean
+  generatingMockups: boolean
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onGenerate: (args: { userNotes: string; preferredFormat: string }) => Promise<{ userInput: SocialPublishingUserInput; aiOutput: SocialPublishingOutput } | null>
+  onGenerateMockups: () => Promise<{ aiOutput: SocialPublishingOutput; mockups: SocialPublishingMockup[] } | null>
+  onSave: (userInput: SocialPublishingUserInput, aiOutput: SocialPublishingOutput) => Promise<ReleaseTask | null>
+  onComplete: (userInput: SocialPublishingUserInput, aiOutput: SocialPublishingOutput) => void
+}) {
+  const selectedIdea = useMemo(() => getSocialPublishingSelectedIdea(tasks, task), [tasks, task])
+  const [userInput, setUserInput] = useState<SocialPublishingUserInput>(() => parseSocialPublishingUserInput(task.user_input, selectedIdea, task))
+  const [aiOutput, setAiOutput] = useState<SocialPublishingOutput>(() => parseSocialPublishingOutput(task.ai_output))
+  const [copiedKey, setCopiedKey] = useState("")
+  const [expandedMockup, setExpandedMockup] = useState<SocialPublishingMockup | null>(null)
+  const autoGenerationRequested = useRef(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setUserInput(parseSocialPublishingUserInput(task.user_input, selectedIdea, task))
+      setAiOutput(parseSocialPublishingOutput(task.ai_output))
+      setExpandedMockup(null)
+      autoGenerationRequested.current = false
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [task, selectedIdea])
+
+  const hasGeneratedContent = Boolean(
+    aiOutput.creativeBrief.goal ||
+    aiOutput.script.caption ||
+    aiOutput.visualDirection.ideogramPromptDraft
+  )
+  const canGenerateMockups = hasGeneratedContent && Boolean(
+    aiOutput.script.sceneSuggestions ||
+    aiOutput.visualDirection.ideogramPromptDraft ||
+    aiOutput.visualDirection.style
+  )
+  const resolvedMockupFormat = aiOutput.mockupFormat ?? normalizeSocialContentFormat(aiOutput.creativeBrief.format, splitSocialPublishingLines(aiOutput.script.sceneSuggestions))
+
+  useEffect(() => {
+    if (!expandedMockup) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setExpandedMockup(null)
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [expandedMockup])
+
+  const handleGenerate = async () => {
+    const generated = await onGenerate({
+      userNotes: userInput.userNotes,
+      preferredFormat: userInput.preferredFormat,
+    })
+    if (!generated) return
+
+    const nextAiOutput = {
+      ...generated.aiOutput,
+      mockupVersion: aiOutput.mockupVersion,
+      mockupFormat: aiOutput.mockupFormat,
+      mockupPrompts: aiOutput.mockupPrompts,
+      mockups: aiOutput.mockups,
+    }
+    setUserInput(generated.userInput)
+    setAiOutput(nextAiOutput)
+    await onSave(generated.userInput, nextAiOutput)
+  }
+
+  useEffect(() => {
+    if (autoGenerationRequested.current) return
+    if (hasGeneratedContent || generating || saving) return
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      autoGenerationRequested.current = true
+      handleGenerate()
+    }, 0)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasGeneratedContent, generating, saving, task.id])
+
+  const handleSave = async () => {
+    const updatedTask = await onSave(userInput, aiOutput)
+    if (!updatedTask) return
+    setUserInput(parseSocialPublishingUserInput(updatedTask.user_input, selectedIdea, updatedTask))
+    setAiOutput(parseSocialPublishingOutput(updatedTask.ai_output))
+  }
+
+  const handleGenerateMockups = async () => {
+    const generated = await onGenerateMockups()
+    if (!generated) return
+    setAiOutput(generated.aiOutput)
+  }
+
+  const copyText = async (key: string, value: string) => {
+    if (!value) return
+    await navigator.clipboard.writeText(value)
+    setCopiedKey(key)
+    window.setTimeout(() => setCopiedKey((current) => current === key ? "" : current), 1400)
+  }
+
+  const headerTitle = selectedIdea.title || task.title
+  const subtitlePrefix = getSocialPublishingContentLabel(task.task_code)
+  const subtitleDescription = selectedIdea.description || task.description || "Prepare the actual social content for this timeline task."
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Social Publishing Task</p>
+                <h2 className="mt-1 truncate text-2xl font-semibold text-white">{headerTitle}</h2>
+                <p className="mt-2 text-sm text-slate-300">{subtitlePrefix} · {subtitleDescription}</p>
+              </div>
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white">
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+            {generating && <StatusPanel>Generating script, caption, and visual direction...</StatusPanel>}
+
+            <div className="space-y-5">
+              <div className="grid gap-5 lg:grid-cols-2">
+                <CompactPanel title="Creative Brief">
+                  <div className="space-y-2 text-sm leading-6 text-slate-200">
+                    <p><span className="font-semibold text-white">Goal:</span> {aiOutput.creativeBrief.goal || "—"}</p>
+                    <p><span className="font-semibold text-white">Format:</span> {aiOutput.creativeBrief.format || "—"}</p>
+                    <p><span className="font-semibold text-white">Hook:</span> {aiOutput.creativeBrief.hook || "—"}</p>
+                    <p><span className="font-semibold text-white">Audience:</span> {aiOutput.creativeBrief.audienceAngle || "—"}</p>
+                    <p><span className="font-semibold text-white">Emotion:</span> {aiOutput.creativeBrief.emotion || "—"}</p>
+                    <p><span className="font-semibold text-white">CTA:</span> {aiOutput.creativeBrief.cta || "—"}</p>
+                  </div>
+                </CompactPanel>
+
+                <CompactPanel title="Script & Caption">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Scene / image plan</p>
+                    <ol className="mt-2 space-y-2">
+                      {splitSocialPublishingLines(aiOutput.script.sceneSuggestions).map((line, index) => (
+                        <li key={`${line}-${index}`} className="flex gap-2 rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-slate-200">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--release-accent)]/15 text-xs font-bold text-[var(--release-accent)]">{index + 1}</span>
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                      {splitSocialPublishingLines(aiOutput.script.sceneSuggestions).length === 0 && <EmptyCompactValue />}
+                    </ol>
+                  </div>
+
+                  <CompactCopyBlock
+                    label="Caption"
+                    value={aiOutput.script.caption}
+                    copied={copiedKey === "caption"}
+                    onCopy={() => copyText("caption", aiOutput.script.caption)}
+                  />
+
+                  {aiOutput.script.hashtags.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Hashtags</p>
+                        <button type="button" onClick={() => copyText("hashtags", aiOutput.script.hashtags.join(" "))} className="text-xs font-semibold text-[var(--release-accent)]">
+                          {copiedKey === "hashtags" ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {aiOutput.script.hashtags.map((tag) => (
+                          <span key={tag} className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-slate-200">{tag}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <CompactText label="On-screen text" value={aiOutput.script.onScreenText} />
+                  <CompactText label="Voiceover" value={aiOutput.script.voiceover} />
+                  <CompactText label="Posting notes" value={aiOutput.script.postingNotes} />
+                </CompactPanel>
+              </div>
+
+              <CompactPanel
+                title={(
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <span>Visual Direction</span>
+                    <button
+                      type="button"
+                      onClick={handleGenerateMockups}
+                      disabled={!canGenerateMockups || saving || generating || generatingMockups}
+                      className="rounded-lg border border-fuchsia-300/35 bg-fuchsia-400/10 px-3 py-2 text-xs font-semibold normal-case tracking-normal text-fuchsia-100 transition hover:bg-fuchsia-400/15 disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-transparent disabled:text-slate-500 disabled:opacity-60"
+                    >
+                      {generatingMockups ? "Generating..." : aiOutput.mockups.length > 0 ? "Regenerate Mockups" : "Generate Mockups"}
+                    </button>
+                  </div>
+                )}
+              >
+                {aiOutput.mockups.length > 0 && (
+                  <div>
+                    <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Generated Mockups · {resolvedMockupFormat === "post" ? "Post" : "Reel"}</p>
+                    <div className="grid gap-4 md:grid-cols-3">
+                      {aiOutput.mockups.map((mockup) => (
+                        <article key={mockup.id} className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.035]">
+                          <div className="group relative bg-slate-950">
+                            <SocialMockupPreview
+                              mockup={mockup}
+                              format={getSocialPublishingMockupFormat(mockup, resolvedMockupFormat)}
+                              artistName={artistName}
+                              artistPhotoUrl={artistPhotoUrl}
+                              releaseTitle={release.title}
+                              caption={aiOutput.script.caption}
+                              hashtags={aiOutput.script.hashtags}
+                              onScreenText={aiOutput.script.onScreenText}
+                            />
+                            <div className="absolute right-2 top-2 flex gap-2 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedMockup(mockup)}
+                                title="View larger"
+                                aria-label="View larger"
+                                className="rounded-full border border-white/20 bg-slate-950/75 p-2 text-white shadow-lg backdrop-blur transition hover:bg-slate-900"
+                              >
+                                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                              <a
+                                href={buildContentMockupDownloadUrl(release.id, mockup.imagePath, `${release.slug || release.title}-${getSocialPublishingMockupFileLabel(mockup)}-mockup.${getExtensionFromPath(mockup.imagePath)}`)}
+                                title="Download artwork"
+                                aria-label="Download artwork"
+                                className="rounded-full border border-white/20 bg-slate-950/75 p-2 text-white shadow-lg backdrop-blur transition hover:bg-slate-900"
+                              >
+                                <Download className="h-4 w-4" aria-hidden="true" />
+                              </a>
+                            </div>
+                          </div>
+                          <div className="space-y-2 p-3">
+                            <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--release-accent)]">{getSocialPublishingMockupLabel(mockup, resolvedMockupFormat)}</p>
+                            <p className="text-xs leading-5 text-slate-300">{mockup.sceneSource}</p>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                  <div className="space-y-2 text-sm leading-6 text-slate-200">
+                    <p><span className="font-semibold text-white">Asset:</span> {aiOutput.visualDirection.assetRecommendation || "—"}</p>
+                    <p><span className="font-semibold text-white">Composition:</span> {aiOutput.visualDirection.composition || "—"}</p>
+                    <p><span className="font-semibold text-white">Text placement:</span> {aiOutput.visualDirection.textPlacement || "—"}</p>
+                    <p><span className="font-semibold text-white">Style:</span> {aiOutput.visualDirection.style || "—"}</p>
+                    <p><span className="font-semibold text-white">Colors:</span> {aiOutput.visualDirection.colors || "—"}</p>
+                    {aiOutput.visualDirection.ideogramPromptDraft && (
+                      <p><span className="font-semibold text-white">Mockup prompt basis:</span> {truncateSocialPublishingText(aiOutput.visualDirection.ideogramPromptDraft, 180)}</p>
+                    )}
+                  </div>
+                </CompactPanel>
+            </div>
+          </div>
+
+          <footer className="flex flex-wrap justify-end gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:px-6">
+              <button type="button" onClick={handleGenerate} disabled={saving || generating || generatingMockups} className="rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-60">
+                {generating ? "Generating..." : "Regenerate"}
+              </button>
+              <button type="button" onClick={handleSave} disabled={saving || generating || generatingMockups} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60">
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button type="button" onClick={() => onComplete(userInput, aiOutput)} disabled={saving || generating || generatingMockups} className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60">
+                Mark Complete
+              </button>
+          </footer>
+        </section>
+      </div>
+      {expandedMockup && (
+        <SocialMockupExpandedPreview
+          mockup={expandedMockup}
+          format={getSocialPublishingMockupFormat(expandedMockup, resolvedMockupFormat)}
+          artistName={artistName}
+          artistPhotoUrl={artistPhotoUrl}
+          release={release}
+          caption={aiOutput.script.caption}
+          hashtags={aiOutput.script.hashtags}
+          onScreenText={aiOutput.script.onScreenText}
+          onClose={() => setExpandedMockup(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+function SocialMockupPreview({
+  mockup,
+  format,
+  artistName,
+  artistPhotoUrl,
+  releaseTitle,
+  caption,
+  hashtags,
+  onScreenText,
+}: {
+  mockup: SocialPublishingMockup
+  format: SocialMockupFormat
+  artistName: string
+  artistPhotoUrl: string | null
+  releaseTitle: string
+  caption: string
+  hashtags: string[]
+  onScreenText: string
+}) {
+  return format === "post" ? (
+    <InstagramPostPreview
+      imageUrl={mockup.imageUrl}
+      artistName={artistName}
+      artistPhotoUrl={artistPhotoUrl}
+      caption={caption}
+      hashtags={hashtags}
+    />
+  ) : (
+    <InstagramReelPreview
+      imageUrl={mockup.imageUrl}
+      artistName={artistName}
+      artistPhotoUrl={artistPhotoUrl}
+      releaseTitle={releaseTitle}
+      caption={caption}
+      onScreenText={onScreenText}
+    />
+  )
+}
+
+function SocialMockupExpandedPreview({
+  mockup,
+  format,
+  artistName,
+  artistPhotoUrl,
+  release,
+  caption,
+  hashtags,
+  onScreenText,
+  onClose,
+}: {
+  mockup: SocialPublishingMockup
+  format: SocialMockupFormat
+  artistName: string
+  artistPhotoUrl: string | null
+  release: ReleaseProject
+  caption: string
+  hashtags: string[]
+  onScreenText: string
+  onClose: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/88 p-4 backdrop-blur-md" onMouseDown={onClose}>
+      <div className="max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/12 bg-[#090D18] p-4 shadow-[0_30px_90px_rgba(0,0,0,0.6)]" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--release-accent)]">{getSocialPublishingMockupLabel(mockup, format)}</p>
+            <p className="mt-1 text-sm text-slate-300">{format === "post" ? "Instagram Post preview" : "Instagram Reel preview"}</p>
+          </div>
+          <div className="flex gap-2">
+            <a
+              href={buildContentMockupDownloadUrl(release.id, mockup.imagePath, `${release.slug || release.title}-${getSocialPublishingMockupFileLabel(mockup)}-mockup.${getExtensionFromPath(mockup.imagePath)}`)}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download
+            </a>
+            <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="mx-auto max-w-[min(78vw,430px)]">
+          <SocialMockupPreview
+            mockup={mockup}
+            format={format}
+            artistName={artistName}
+            artistPhotoUrl={artistPhotoUrl}
+            releaseTitle={release.title}
+            caption={caption}
+            hashtags={hashtags}
+            onScreenText={onScreenText}
+          />
+        </div>
+        <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-slate-300">{mockup.sceneSource}</p>
+      </div>
+    </div>
+  )
+}
+
+function InstagramReelPreview({
+  imageUrl,
+  artistName,
+  artistPhotoUrl,
+  releaseTitle,
+  caption,
+  onScreenText,
+}: {
+  imageUrl: string
+  artistName: string
+  artistPhotoUrl: string | null
+  releaseTitle: string
+  caption: string
+  onScreenText: string
+}) {
+  const shortCaption = truncateSocialPublishingText(caption, 58)
+  const shortText = truncateSocialPublishingText(onScreenText, 26)
+
+  return (
+    <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-slate-950 text-white shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
+      <img src={imageUrl} alt="Generated Reel artwork" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/82 via-black/30 to-transparent" />
+      {shortText && (
+        <div className="absolute left-3 top-4 max-w-[62%] rounded-lg bg-black/40 px-2.5 py-1.5 text-xs font-bold leading-4 shadow-lg backdrop-blur-sm">
+          {shortText}
+        </div>
+      )}
+      <div className="absolute bottom-4 left-3 right-12">
+        <div className="flex items-center gap-2">
+          <AvatarBubble artistName={artistName} artistPhotoUrl={artistPhotoUrl} sizeClass="h-7 w-7" />
+          <span className="text-sm font-bold drop-shadow">{artistName}</span>
+        </div>
+        <p className="mt-1.5 text-[11px] leading-4 text-white/92 drop-shadow">{shortCaption || "New music is on the way."}</p>
+        <p className="mt-1 truncate text-[11px] font-semibold text-white/80">♪ {releaseTitle}</p>
+      </div>
+      <div className="absolute bottom-20 right-3 flex flex-col items-center gap-4 text-white drop-shadow">
+        <Heart className="h-5 w-5 fill-white" aria-hidden="true" />
+        <MessageCircle className="h-5 w-5" aria-hidden="true" />
+        <Send className="h-5 w-5" aria-hidden="true" />
+        <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+      </div>
+    </div>
+  )
+}
+
+function InstagramPostPreview({
+  imageUrl,
+  artistName,
+  artistPhotoUrl,
+  caption,
+  hashtags,
+}: {
+  imageUrl: string
+  artistName: string
+  artistPhotoUrl: string | null
+  caption: string
+  hashtags: string[]
+}) {
+  const tagText = hashtags.slice(0, 5).join(" ")
+
+  return (
+    <div className="overflow-hidden rounded-xl bg-slate-50 text-slate-950 shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
+      <div className="flex items-center justify-between px-3 py-2">
+        <div className="flex items-center gap-2">
+          <AvatarBubble artistName={artistName} artistPhotoUrl={artistPhotoUrl} sizeClass="h-7 w-7" />
+          <span className="text-xs font-bold">{artistName}</span>
+        </div>
+        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+      </div>
+      <div className="aspect-[4/5] bg-slate-200">
+        <img src={imageUrl} alt="Generated post artwork" className="h-full w-full object-cover" />
+      </div>
+      <div className="space-y-2 px-3 py-3">
+        <div className="flex items-center justify-between">
+          <div className="flex gap-3">
+            <Heart className="h-5 w-5" aria-hidden="true" />
+            <MessageCircle className="h-5 w-5" aria-hidden="true" />
+            <Send className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <Bookmark className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <p className="text-xs leading-5"><span className="font-bold">{artistName}</span> {truncateSocialPublishingText(caption, 140)}</p>
+        {tagText && <p className="text-xs leading-5 text-blue-700">{tagText}</p>}
+      </div>
+    </div>
+  )
+}
+
+function AvatarBubble({ artistName, artistPhotoUrl, sizeClass }: { artistName: string; artistPhotoUrl: string | null; sizeClass: string }) {
+  return (
+    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-cyan-300 via-amber-200 to-fuchsia-300 text-[10px] font-black text-slate-950 ${sizeClass}`}>
+      {artistPhotoUrl ? <img src={artistPhotoUrl} alt={`${artistName} avatar`} className="h-full w-full object-cover" /> : artistName.slice(0, 1).toUpperCase()}
+    </span>
+  )
+}
+
+function SocialContentIdeasModal({
+  task,
+  tasks,
+  release,
+  saving,
+  generatingKey,
+  errorMessage,
+  successMessage,
+  onClose,
+  onGenerateOptions,
+  onSave,
+  onComplete,
+}: {
+  task: ReleaseTask
+  tasks: ReleaseTask[]
+  release: ReleaseProject
+  saving: boolean
+  generatingKey: string | null
+  errorMessage: string
+  successMessage: string
+  onClose: () => void
+  onGenerateOptions: (args: { state: SocialContentIdeasState; item: SocialContentIdeaItem; optionIndex: number; optionCount?: number }) => Promise<SocialContentOption[]>
+  onSave: (state: SocialContentIdeasState) => Promise<ReleaseTask | null>
+  onComplete: (state: SocialContentIdeasState) => void
+}) {
+  const futureTasks = useMemo(() => getFutureSocialContentTasks(tasks, task), [tasks, task])
+  const [state, setState] = useState<SocialContentIdeasState>(() => buildSocialContentIdeasState(task, futureTasks, release))
+  const [initialized, setInitialized] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setState(buildSocialContentIdeasState(task, futureTasks, release))
+      setInitialized(false)
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [task, futureTasks, release])
+
+  useEffect(() => {
+    if (initialized) return
+    if (futureTasks.length === 0) {
+      const timer = window.setTimeout(() => {
+        setInitialized(true)
+      }, 0)
+      return () => {
+        window.clearTimeout(timer)
+      }
+    }
+
+    if (state.items.some((item) => item.options.length < 3)) {
+      let cancelled = false
+
+      const fillMissingOptions = async () => {
+        let workingState: SocialContentIdeasState = {
+          version: 1,
+          items: state.items.map((item) => ({
+            ...item,
+            options: [...item.options],
+          })),
+        }
+
+        let generatedAny = false
+
+        for (const item of workingState.items) {
+          const missingIndexes = [0, 1, 2].filter((optionIndex) => !item.options[optionIndex])
+          if (missingIndexes.length === 0) continue
+          if (cancelled) return
+
+          const options = await onGenerateOptions({
+            state: workingState,
+            item,
+            optionIndex: missingIndexes[0],
+            optionCount: missingIndexes.length,
+          })
+          if (cancelled || options.length === 0) continue
+
+          let nextOptions = item.options
+          options.slice(0, missingIndexes.length).forEach((option, resultIndex) => {
+            nextOptions = replaceSocialOption(nextOptions, missingIndexes[resultIndex], option)
+          })
+
+          workingState = {
+            ...workingState,
+            items: workingState.items.map((currentItem) => (
+              currentItem.timeline_task_id === item.timeline_task_id
+                ? {
+                    ...currentItem,
+                    options: nextOptions,
+                  }
+                : currentItem
+            )),
+          }
+          generatedAny = true
+          setState(workingState)
+        }
+
+        if (!cancelled && generatedAny) {
+          await onSave(workingState)
+        }
+
+        if (!cancelled) setInitialized(true)
+      }
+
+      fillMissingOptions()
+
+      return () => {
+        cancelled = true
+      }
+    }
+
+    const timer = window.setTimeout(() => {
+      setInitialized(true)
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, futureTasks.length])
+
+  const updateItem = (timelineTaskId: string, updater: (item: SocialContentIdeaItem) => SocialContentIdeaItem) => {
+    setState((currentState) => ({
+      ...currentState,
+      items: currentState.items.map((item) => item.timeline_task_id === timelineTaskId ? updater(item) : item),
+    }))
+  }
+
+  const refreshOption = async (item: SocialContentIdeaItem, optionIndex: number) => {
+    const [option] = await onGenerateOptions({ state, item, optionIndex, optionCount: 1 })
+    if (!option) return
+
+    updateItem(item.timeline_task_id, (currentItem) => ({
+      ...currentItem,
+      options: replaceSocialOption(currentItem.options, optionIndex, option),
+      selectedOptionIndex: currentItem.selectedOptionIndex === optionIndex ? optionIndex : currentItem.selectedOptionIndex,
+    }))
+  }
+
+  const handleSave = async () => {
+    const updatedTask = await onSave(state)
+    if (updatedTask) setState(buildSocialContentIdeasState(updatedTask, futureTasks, release))
+  }
+
+  const hasSections = state.items.length > 0
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-6xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,980px)] sm:rounded-2xl sm:border">
+          <header className="border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-4 sm:px-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+                <h2 className="mt-1 truncate text-2xl font-semibold text-white">{task.title}</h2>
+                <p className="mt-2 text-sm text-slate-300">Choose one campaign idea for each upcoming social content piece.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+            {errorMessage && <StatusPanel tone="error">{errorMessage}</StatusPanel>}
+            {successMessage && <StatusPanel tone="success">{successMessage}</StatusPanel>}
+            {generatingKey && <StatusPanel>Generating a social content idea...</StatusPanel>}
+
+            {!hasSections && (
+              <StatusPanel>No future social content creation tasks were found for this release timeline.</StatusPanel>
+            )}
+
+            <div className="space-y-5">
+              {state.items.map((item) => {
+                const customOptionVisible = item.selectedType === "custom" || item.customText.trim().length > 0
+
+                return (
+                  <ModalSection
+                    key={item.timeline_task_id}
+                    title={(
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span>{item.sectionTitle}</span>
+                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-slate-300">{item.purpose}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateItem(item.timeline_task_id, (currentItem) => ({
+                            ...currentItem,
+                            selectedType: "custom",
+                            selectedOptionIndex: null,
+                          }))}
+                          className="rounded-lg border border-[var(--release-accent)]/35 bg-[color:var(--release-accent)]/10 px-3 py-1.5 text-xs font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
+                        >
+                          {customOptionVisible ? "Edit your own idea" : "+ Add your own idea"}
+                        </button>
+                      </div>
+                    )}
+                  >
+                    <div className="grid gap-3 lg:grid-cols-3">
+                      {[0, 1, 2].map((optionIndex) => {
+                      const option = item.options[optionIndex]
+                      const selected = item.selectedType === "generated" && item.selectedOptionIndex === optionIndex
+                      const key = `${item.timeline_task_id}:${optionIndex}`
+
+                      return (
+                        <button
+                          key={optionIndex}
+                          type="button"
+                          onClick={() => updateItem(item.timeline_task_id, (currentItem) => ({
+                            ...currentItem,
+                            selectedType: "generated",
+                            selectedOptionIndex: optionIndex,
+                          }))}
+                          disabled={!option}
+                          className={`flex h-full flex-col justify-start rounded-2xl border p-4 text-left align-top transition disabled:cursor-not-allowed disabled:opacity-55 ${
+                            selected
+                              ? "border-[var(--release-accent)] bg-[color:var(--release-accent)]/10 ring-2 ring-[var(--release-accent)]/35"
+                              : "border-white/12 bg-white/[0.04] hover:border-[var(--release-accent)]/50 hover:bg-white/[0.07]"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Option {optionIndex + 1}</p>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                refreshOption(item, optionIndex)
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  refreshOption(item, optionIndex)
+                                }
+                              }}
+                              className="rounded-md border border-white/12 px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06]"
+                            >
+                              {generatingKey === key ? "Refreshing..." : "Refresh"}
+                            </span>
+                          </div>
+                          {option ? (
+                            <div className="mt-3 space-y-3">
+                              <div>
+                                <h4 className="text-base font-semibold text-white">{option.title}</h4>
+                                <p className="mt-1 text-sm leading-6 text-slate-300">{option.description}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Execution</p>
+                                <p className="mt-1 text-sm leading-6 text-slate-300">{option.proposedScript}</p>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="mt-3 text-sm text-slate-400">Generating...</p>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                    {customOptionVisible && (
+                      <label className={`block rounded-2xl border p-4 transition ${
+                        item.selectedType === "custom"
+                          ? "border-[var(--release-accent)] bg-[color:var(--release-accent)]/10 ring-2 ring-[var(--release-accent)]/35"
+                          : "border-white/12 bg-white/[0.04]"
+                      }`}>
+                        <span className="text-sm font-semibold text-white">Custom option</span>
+                        <textarea
+                          value={item.customText}
+                          onFocus={() => updateItem(item.timeline_task_id, (currentItem) => ({
+                            ...currentItem,
+                            selectedType: "custom",
+                            selectedOptionIndex: null,
+                          }))}
+                          onChange={(event) => updateItem(item.timeline_task_id, (currentItem) => ({
+                            ...currentItem,
+                            selectedType: "custom",
+                            selectedOptionIndex: null,
+                            customText: event.target.value,
+                          }))}
+                          rows={4}
+                          className="mt-2 w-full resize-y rounded-lg border border-white/12 bg-slate-950/65 px-3 py-2 text-sm leading-6 text-white outline-none transition placeholder:text-slate-600 focus:border-[var(--release-accent)]"
+                          placeholder="Write your own content idea exactly as you want it saved."
+                        />
+                      </label>
+                    )}
+                  </ModalSection>
+                )
+              })}
+            </div>
+          </div>
+
+          <footer className="border-t border-white/10 bg-slate-950/90 px-5 py-4 sm:px-6">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-white/15 bg-white/[0.04] px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onComplete(state)}
+                disabled={saving || !hasSections}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Completed
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function ModalSection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
-      <h3 className="text-lg font-semibold text-white">{title}</h3>
+      <div className="text-lg font-semibold text-white">{title}</div>
       <div className="mt-4 space-y-3">{children}</div>
     </section>
   )
@@ -4806,6 +6691,63 @@ function StatusPanel({ children, tone = "default" }: { children: ReactNode; tone
       : "border-white/12 bg-white/[0.04] text-slate-300"
 
   return <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${toneClass}`}>{children}</div>
+}
+
+function CompactPanel({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-4 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
+      <div className="text-sm font-semibold uppercase tracking-[0.14em] text-white">{title}</div>
+      <div className="mt-3 space-y-3">{children}</div>
+    </section>
+  )
+}
+
+function CompactText({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+      <p className="mt-1 rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-slate-200">{value || "—"}</p>
+    </div>
+  )
+}
+
+function CompactCopyBlock({
+  label,
+  value,
+  copied,
+  onCopy,
+}: {
+  label: string
+  value: string
+  copied: boolean
+  onCopy: () => void
+}) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+        <button
+          type="button"
+          onClick={onCopy}
+          disabled={!value}
+          className="rounded-md border border-white/12 px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <div className="mt-2 whitespace-pre-wrap rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-slate-200">
+        {value || "—"}
+      </div>
+    </div>
+  )
+}
+
+function EmptyCompactValue() {
+  return (
+    <li className="rounded-xl border border-white/10 bg-white/[0.035] p-3 text-sm leading-6 text-slate-400">
+      —
+    </li>
+  )
 }
 
 function EditableField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -4892,6 +6834,29 @@ function ReleaseTimeline({
 }) {
   const timelineItems = useMemo(() => buildTimelineItems(tasks), [tasks])
   const taskByCode = useMemo(() => buildTaskCodeMap(tasks), [tasks])
+  const socialContentDisplayOverrides = useMemo(() => getSocialContentDisplayOverrides(tasks), [tasks])
+  const hasAutoScrolledRef = useRef(false)
+  const nextAvailableTask = useMemo(() => getNextAvailableTimelineTask(tasks, taskByCode), [tasks, taskByCode])
+  const shouldScrollToNextTask = tasks.some((task) => task.status === "completed") && Boolean(nextAvailableTask)
+  const nextAvailableTaskRowKey = shouldScrollToNextTask && nextAvailableTask
+    ? timelineItems.find((item) => item.type === "task-row" && (item.leftTask?.id === nextAvailableTask.id || item.rightTask?.id === nextAvailableTask.id))?.key ?? null
+    : null
+  const nextAvailableTaskRowRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (loading || errorMessage || hasAutoScrolledRef.current || !nextAvailableTaskRowKey) return
+
+    hasAutoScrolledRef.current = true
+    const timer = window.setTimeout(() => {
+      const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      nextAvailableTaskRowRef.current?.scrollIntoView({
+        block: "center",
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+      })
+    }, 180)
+
+    return () => window.clearTimeout(timer)
+  }, [errorMessage, loading, nextAvailableTaskRowKey])
 
   return (
     <section className="relative mx-auto mt-10 min-h-[760px] max-w-5xl pb-16">
@@ -4936,13 +6901,16 @@ function ReleaseTimeline({
                   </div>
                 </div>
               ) : (
-                <TimelineTaskRow
-                  key={item.key}
-                  item={item}
-                  taskByCode={taskByCode}
-                  updatingTaskId={updatingTaskId}
-                  onTaskToggle={onTaskToggle}
-                />
+                <div key={item.key} ref={item.key === nextAvailableTaskRowKey ? nextAvailableTaskRowRef : null} className="scroll-mt-36">
+                  <TimelineTaskRow
+                    item={item}
+                    taskByCode={taskByCode}
+                    displayOverrides={socialContentDisplayOverrides}
+                    updatingTaskId={updatingTaskId}
+                    nextAvailableTaskId={shouldScrollToNextTask && nextAvailableTask ? nextAvailableTask.id : null}
+                    onTaskToggle={onTaskToggle}
+                  />
+                </div>
               )
             ))}
           </div>
@@ -4955,17 +6923,23 @@ function ReleaseTimeline({
 function TimelineTaskRow({
   item,
   taskByCode,
+  displayOverrides,
   updatingTaskId,
+  nextAvailableTaskId,
   onTaskToggle,
 }: {
   item: Extract<TimelineItem, { type: "task-row" }>
   taskByCode: Map<string, ReleaseTask>
+  displayOverrides: Map<string, SocialContentDisplayOverride>
   updatingTaskId: string | null
+  nextAvailableTaskId: string | null
   onTaskToggle: (task: ReleaseTask) => void
 }) {
   const { leftTask, rightTask, leftDate, rightDate } = item
   const leftDependency = leftTask ? getTaskDependencyState(leftTask, taskByCode) : null
   const rightDependency = rightTask ? getTaskDependencyState(rightTask, taskByCode) : null
+  const leftDisplayOverride = leftTask ? displayOverrides.get(leftTask.id) ?? null : null
+  const rightDisplayOverride = rightTask ? displayOverrides.get(rightTask.id) ?? null : null
 
   return (
     <div className="relative grid min-h-28 grid-cols-[minmax(0,1fr)_104px_minmax(0,1fr)] items-start gap-3 sm:gap-6">
@@ -4973,9 +6947,12 @@ function TimelineTaskRow({
         {leftTask && (
           <ReleaseTaskCard
             task={leftTask}
+            displayTitle={leftDisplayOverride?.title}
+            displayDescription={leftDisplayOverride?.description}
             updating={updatingTaskId === leftTask.id}
             lockedByDependency={leftDependency?.locked ?? false}
             dependencyTitle={leftDependency?.dependencyTitle ?? null}
+            isNextAvailable={nextAvailableTaskId === leftTask.id}
             onToggle={() => onTaskToggle(leftTask)}
           />
         )}
@@ -4991,9 +6968,12 @@ function TimelineTaskRow({
         {rightTask && (
           <ReleaseTaskCard
             task={rightTask}
+            displayTitle={rightDisplayOverride?.title}
+            displayDescription={rightDisplayOverride?.description}
             updating={updatingTaskId === rightTask.id}
             lockedByDependency={rightDependency?.locked ?? false}
             dependencyTitle={rightDependency?.dependencyTitle ?? null}
+            isNextAvailable={nextAvailableTaskId === rightTask.id}
             onToggle={() => onTaskToggle(rightTask)}
           />
         )}
@@ -5005,9 +6985,12 @@ function TimelineTaskRow({
             {leftDate && <div className="flex justify-center"><TimelineDateMarker date={leftDate} /></div>}
             <ReleaseTaskCard
               task={leftTask}
+              displayTitle={leftDisplayOverride?.title}
+              displayDescription={leftDisplayOverride?.description}
               updating={updatingTaskId === leftTask.id}
               lockedByDependency={leftDependency?.locked ?? false}
               dependencyTitle={leftDependency?.dependencyTitle ?? null}
+              isNextAvailable={nextAvailableTaskId === leftTask.id}
               onToggle={() => onTaskToggle(leftTask)}
             />
           </>
@@ -5017,9 +7000,12 @@ function TimelineTaskRow({
             {rightDate && <div className="flex justify-center"><TimelineDateMarker date={rightDate} /></div>}
             <ReleaseTaskCard
               task={rightTask}
+              displayTitle={rightDisplayOverride?.title}
+              displayDescription={rightDisplayOverride?.description}
               updating={updatingTaskId === rightTask.id}
               lockedByDependency={rightDependency?.locked ?? false}
               dependencyTitle={rightDependency?.dependencyTitle ?? null}
+              isNextAvailable={nextAvailableTaskId === rightTask.id}
               onToggle={() => onTaskToggle(rightTask)}
             />
           </>
@@ -5039,6 +7025,17 @@ function TimelineMilestoneMarker({
   const label = milestoneNumber
     ? `${milestoneNumber}. ${milestoneName || "Release Tasks"}`
     : milestoneName || "Release Tasks"
+  const isReleaseDayMilestone = milestoneNumber === 6 || (milestoneName ?? "").toLowerCase().includes("release day")
+
+  if (isReleaseDayMilestone) {
+    return (
+      <div className="relative isolate flex h-32 w-32 items-center justify-center rounded-full bg-[conic-gradient(from_130deg,#ff3d81,#ffb703,#00f5ff,#a855f7,#ff3d81)] p-[3px] shadow-[0_24px_70px_rgba(255,61,129,0.42),0_0_55px_rgba(255,183,3,0.42),0_0_95px_rgba(0,245,255,0.28)] before:absolute before:inset-[-14px] before:-z-10 before:rounded-full before:bg-[conic-gradient(from_130deg,rgba(255,61,129,0.0),rgba(255,61,129,0.55),rgba(255,183,3,0.6),rgba(0,245,255,0.5),rgba(255,61,129,0.0))] before:blur-xl">
+        <div className="flex h-full w-full items-center justify-center rounded-full border border-[var(--release-accent)]/80 bg-black px-4 text-center text-sm font-black leading-tight text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06),0_0_28px_color-mix(in_srgb,var(--release-accent)_28%,transparent)]">
+          <span className="drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]">{label}</span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex h-28 w-28 items-center justify-center rounded-full border border-[var(--release-accent)]/70 bg-slate-950 px-3 text-center text-sm font-semibold leading-tight text-white shadow-[0_18px_45px_rgba(0,0,0,0.38),0_0_28px_color-mix(in_srgb,var(--release-accent)_22%,transparent)]">
@@ -5114,6 +7111,549 @@ function isSpotifyCanvasTask(task: ReleaseTask): boolean {
   )
 }
 
+function isSocialContentIdeasTask(task: ReleaseTask): boolean {
+  const normalizedTitle = task.title.toLowerCase()
+
+  return (
+    (task.task_code ? SOCIAL_CONTENT_IDEAS_TASK_CODES.includes(task.task_code) : false) ||
+    (normalizedTitle.includes("social") && normalizedTitle.includes("content") && normalizedTitle.includes("idea"))
+  )
+}
+
+function isSocialPublishingTask(task: ReleaseTask): boolean {
+  return Boolean(task.task_code && SOCIAL_PUBLISHING_TASK_CODES.includes(task.task_code))
+}
+
+function isSocialContentCreationTask(task: ReleaseTask): boolean {
+  if (isSocialContentIdeasTask(task)) return false
+  if (task.status === "completed") return false
+  if (task.task_type && task.task_type !== "manual") return false
+
+  const normalizedPool = normalizeSocialContentPool(task.content_pool_type)
+  if (!normalizedPool) return false
+
+  if (
+    isAudienceProfileTask(task) ||
+    isPlaylistPitchingTask(task) ||
+    isTrackStoryTask(task) ||
+    isSongDescriptionTask(task) ||
+    isAlbumArtTask(task) ||
+    isBannersTask(task) ||
+    isSpotifyCanvasTask(task) ||
+    isReviewSongAnalysisTask(task)
+  ) {
+    return false
+  }
+
+  const text = `${task.task_code ?? ""} ${task.title} ${task.description ?? ""} ${task.content_pool_type ?? ""}`.toLowerCase()
+  const helperCue = [
+    "idea",
+    "plan",
+    "strategy",
+    "profile",
+    "playlist",
+    "pitch",
+    "album art",
+    "banner",
+    "canvas",
+    "song description",
+    "track story",
+    "distributor",
+    "analysis",
+    "analyze",
+  ].some((cue) => text.includes(cue))
+
+  return !helperCue
+}
+
+function normalizeSocialContentPool(value: string | null | undefined): SocialContentPhase | null {
+  const normalized = (value ?? "").toLowerCase().replace(/[\s-]+/g, "_")
+  if (normalized === "prerelease" || normalized === "pre_release") return "pre_release"
+  if (normalized === "release_day") return "release_day"
+  if (normalized === "postrelease" || normalized === "post_release") return "post_release"
+  return null
+}
+
+function getFutureSocialContentTasks(tasks: ReleaseTask[], planningTask: ReleaseTask): ReleaseTask[] {
+  const planningTime = parseTimelineDate(planningTask.due_date)?.getTime() ?? Number.NEGATIVE_INFINITY
+
+  return tasks
+    .filter((task) => task.id !== planningTask.id)
+    .filter(isSocialContentCreationTask)
+    .filter((task) => (parseTimelineDate(task.due_date)?.getTime() ?? planningTime) >= planningTime)
+    .sort((a, b) => {
+      const dateA = parseTimelineDate(a.due_date)?.getTime() ?? 0
+      const dateB = parseTimelineDate(b.due_date)?.getTime() ?? 0
+      return dateA - dateB || a.sort_order - b.sort_order
+    })
+}
+
+function parseTimelineDate(value: string | null | undefined): Date | null {
+  if (!value) return null
+  const date = new Date(`${value}T00:00:00`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function buildSocialContentIdeasState(task: ReleaseTask, futureTasks: ReleaseTask[], release: ReleaseProject): SocialContentIdeasState {
+  const savedState = parseSocialContentIdeasState(task.ai_output)
+  const phases = futureTasks.map((futureTask) => inferSocialContentPhase(futureTask, release))
+  const phaseTotals = phases.reduce<Record<SocialContentPhase, number>>((totals, phase) => {
+    totals[phase] += 1
+    return totals
+  }, {
+    pre_release: 0,
+    release_day: 0,
+    post_release: 0,
+  })
+  const phaseCounts: Record<SocialContentPhase, number> = {
+    pre_release: 0,
+    release_day: 0,
+    post_release: 0,
+  }
+
+  return {
+    version: 1,
+    items: futureTasks.map((futureTask, index) => {
+      const savedItem = savedState.items.find((item) => item.timeline_task_id === futureTask.id)
+      const phase = phases[index]
+      phaseCounts[phase] += 1
+      const phaseIndex = phaseCounts[phase]
+      const phaseTotal = phaseTotals[phase]
+
+      return {
+        slot: index + 1,
+        timeline_task_id: futureTask.id,
+        timeline_task_title: futureTask.title,
+        sectionTitle: buildSocialSectionTitle(phase, phaseIndex, phaseTotal),
+        phase,
+        purpose: inferSocialContentPurpose(phase, phaseIndex, phaseTotal),
+        selectedType: savedItem?.selectedType ?? null,
+        selectedOptionIndex: savedItem?.selectedOptionIndex ?? null,
+        customText: savedItem?.customText ?? "",
+        options: normalizeSocialOptions(savedItem?.options),
+      }
+    }),
+  }
+}
+
+function emptySocialPublishingOutput(): SocialPublishingOutput {
+  return {
+    creativeBrief: {
+      goal: "",
+      format: "",
+      hook: "",
+      audienceAngle: "",
+      emotion: "",
+      cta: "",
+    },
+    script: {
+      sceneSuggestions: "",
+      caption: "",
+      onScreenText: "",
+      voiceover: "",
+      hashtags: [],
+      postingNotes: "",
+    },
+    visualDirection: {
+      assetRecommendation: "",
+      composition: "",
+      textPlacement: "",
+      style: "",
+      colors: "",
+      ideogramPromptDraft: "",
+    },
+    mockupVersion: null,
+    mockupFormat: null,
+    mockupPrompts: [],
+    mockups: [],
+  }
+}
+
+function getSocialPublishingContentLabel(taskCode: string | null | undefined): string {
+  switch (taskCode) {
+    case "content_1":
+      return "Content piece #1"
+    case "content_2":
+      return "Content piece #2"
+    case "content_3":
+      return "Content piece #3"
+    case "content_4":
+      return "Content piece #4"
+    case "content_5":
+      return "Content piece #5"
+    case "content_6":
+      return "Content piece #6"
+    case "release_content":
+      return "Release day content"
+    case "post_release_1":
+      return "Post-release content #1"
+    case "post_release_2":
+      return "Post-release content #2"
+    case "post_release_3":
+      return "Post-release content #3"
+    default:
+      return "Social content"
+  }
+}
+
+function splitSocialPublishingLines(value: string): string[] {
+  return value
+    .replace(/\s+(?=(?:\d+\s*[–-]\s*\d+\s*s|\d+:\d{2}\s*[–-]\s*\d+:\d{2}|(?:scene|shot)\s+\d+)\s*:)/gi, "\n")
+    .replace(/\s+(?=\d+[\).]\s+\S)/g, "\n")
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[\).])\s*/, "").trim())
+    .filter(Boolean)
+}
+
+function parseSocialPublishingUserInput(
+  value: string | null,
+  selectedIdea: SocialPublishingUserInput["selectedIdea"],
+  task: ReleaseTask
+): SocialPublishingUserInput {
+  try {
+    const parsed = value ? JSON.parse(value) : null
+    if (isRecord(parsed) && parsed.source === "social_publishing_modal") {
+      return {
+        source: "social_publishing_modal",
+        selectedIdea: normalizeSocialPublishingSelectedIdea(parsed.selectedIdea, selectedIdea),
+        userNotes: typeof parsed.userNotes === "string" ? parsed.userNotes : "",
+        preferredFormat: typeof parsed.preferredFormat === "string" ? parsed.preferredFormat : "auto",
+      }
+    }
+  } catch {
+    // Fall back below.
+  }
+
+  return {
+    source: "social_publishing_modal",
+    selectedIdea: selectedIdea.title ? selectedIdea : {
+      title: task.title,
+      description: task.description ?? "",
+      contentType: "",
+      goal: "",
+    },
+    userNotes: "",
+    preferredFormat: "auto",
+  }
+}
+
+function parseSocialPublishingOutput(value: string | null): SocialPublishingOutput {
+  try {
+    const parsed = value ? JSON.parse(value) : null
+    if (!isRecord(parsed)) return emptySocialPublishingOutput()
+
+    return {
+      creativeBrief: {
+        goal: getRecordString(parsed.creativeBrief, "goal"),
+        format: getRecordString(parsed.creativeBrief, "format"),
+        hook: getRecordString(parsed.creativeBrief, "hook"),
+        audienceAngle: getRecordString(parsed.creativeBrief, "audienceAngle"),
+        emotion: getRecordString(parsed.creativeBrief, "emotion"),
+        cta: getRecordString(parsed.creativeBrief, "cta"),
+      },
+      script: {
+        sceneSuggestions: getRecordString(parsed.script, "sceneSuggestions"),
+        caption: getRecordString(parsed.script, "caption"),
+        onScreenText: getRecordString(parsed.script, "onScreenText"),
+        voiceover: getRecordString(parsed.script, "voiceover"),
+        hashtags: isRecord(parsed.script) && Array.isArray(parsed.script.hashtags)
+          ? parsed.script.hashtags.filter((tag): tag is string => typeof tag === "string")
+          : [],
+        postingNotes: getRecordString(parsed.script, "postingNotes"),
+      },
+      visualDirection: {
+        assetRecommendation: getRecordString(parsed.visualDirection, "assetRecommendation"),
+        composition: getRecordString(parsed.visualDirection, "composition"),
+        textPlacement: getRecordString(parsed.visualDirection, "textPlacement"),
+        style: getRecordString(parsed.visualDirection, "style"),
+        colors: getRecordString(parsed.visualDirection, "colors"),
+        ideogramPromptDraft: getRecordString(parsed.visualDirection, "ideogramPromptDraft"),
+      },
+      mockupVersion: typeof parsed.mockupVersion === "number" ? parsed.mockupVersion : null,
+      mockupFormat: parsed.mockupFormat === "post" || parsed.mockupFormat === "reel" ? parsed.mockupFormat : null,
+      mockupPrompts: Array.isArray(parsed.mockupPrompts)
+        ? parsed.mockupPrompts.flatMap((prompt): SocialPublishingMockupPrompt[] => normalizeSocialPublishingMockupPrompt(prompt))
+        : [],
+      mockups: Array.isArray(parsed.mockups)
+        ? parsed.mockups.flatMap((mockup): SocialPublishingMockup[] => normalizeSocialPublishingMockup(mockup))
+        : [],
+    }
+  } catch {
+    return emptySocialPublishingOutput()
+  }
+}
+
+function normalizeSocialPublishingMockupPrompt(value: unknown): SocialPublishingMockupPrompt[] {
+  if (!isRecord(value)) return []
+  const type = typeof value.type === "string" && ["opening", "middle", "closing", "option_1", "option_2", "option_3"].includes(value.type)
+    ? value.type as SocialPublishingMockupPrompt["type"]
+    : null
+  const prompt = typeof value.prompt === "string" ? value.prompt : ""
+  if (!type || !prompt) return []
+
+  return [{
+    type,
+    sourceScene: typeof value.sourceScene === "string" ? value.sourceScene : "",
+    prompt,
+    includeText: typeof value.includeText === "boolean" ? value.includeText : false,
+    textOverlay: typeof value.textOverlay === "string" ? value.textOverlay : null,
+    assetReference: typeof value.assetReference === "string" ? value.assetReference : null,
+  }]
+}
+
+function normalizeSocialPublishingMockup(value: unknown): SocialPublishingMockup[] {
+  if (!isRecord(value)) return []
+  const previewType = value.previewType === "post" || value.previewType === "reel" ? value.previewType : "reel"
+  const shotType = typeof value.shotType === "string" && ["opening", "middle", "closing"].includes(value.shotType)
+    ? value.shotType as SocialPublishingMockup["shotType"]
+    : undefined
+  const optionNumber = typeof value.optionNumber === "number" ? value.optionNumber : undefined
+  const imagePath = typeof value.imagePath === "string" ? value.imagePath : ""
+  const imageUrl = typeof value.imageUrl === "string" ? value.imageUrl : ""
+
+  if (!imagePath || !imageUrl) return []
+
+  return [{
+    id: typeof value.id === "string" ? value.id : `${shotType ?? optionNumber ?? previewType}-${imagePath}`,
+    previewType,
+    shotType,
+    optionNumber,
+    sceneSource: typeof value.sceneSource === "string" ? value.sceneSource : "",
+    prompt: typeof value.prompt === "string" ? value.prompt : "",
+    imagePath,
+    imageUrl,
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : "",
+  }]
+}
+
+function normalizeSocialPublishingSelectedIdea(value: unknown, fallback: SocialPublishingUserInput["selectedIdea"]): SocialPublishingUserInput["selectedIdea"] {
+  if (!isRecord(value)) return fallback
+  return {
+    title: typeof value.title === "string" ? value.title : fallback.title,
+    description: typeof value.description === "string" ? value.description : fallback.description,
+    contentType: typeof value.contentType === "string" ? value.contentType : fallback.contentType,
+    goal: typeof value.goal === "string" ? value.goal : fallback.goal,
+  }
+}
+
+function getRecordString(value: unknown, key: string): string {
+  if (!isRecord(value)) return ""
+  const recordValue = value[key]
+  return typeof recordValue === "string" ? recordValue : ""
+}
+
+function getSocialPublishingSelectedIdea(tasks: ReleaseTask[], publishingTask: ReleaseTask): SocialPublishingUserInput["selectedIdea"] {
+  const ideasTask = tasks.find((task) => isSocialContentIdeasTask(task) && task.status === "completed")
+  if (!ideasTask?.ai_output?.trim()) {
+    return {
+      title: publishingTask.title,
+      description: publishingTask.description ?? "",
+      contentType: "",
+      goal: "",
+    }
+  }
+
+  const ideasState = parseSocialContentIdeasState(ideasTask.ai_output)
+  const item = ideasState.items.find((stateItem) => stateItem.timeline_task_id === publishingTask.id)
+  if (!item) {
+    return {
+      title: publishingTask.title,
+      description: publishingTask.description ?? "",
+      contentType: "",
+      goal: "",
+    }
+  }
+
+  if (item.selectedType === "generated" && typeof item.selectedOptionIndex === "number") {
+    const selectedOption = item.options[item.selectedOptionIndex]
+    if (selectedOption) {
+      return {
+        title: selectedOption.title,
+        description: selectedOption.description || selectedOption.proposedScript,
+        contentType: selectedOption.type,
+        goal: item.purpose,
+      }
+    }
+  }
+
+  if (item.selectedType === "custom" && item.customText.trim()) {
+    return {
+      title: item.customText.trim(),
+      description: "Custom social content idea selected.",
+      contentType: "",
+      goal: item.purpose,
+    }
+  }
+
+  return {
+    title: publishingTask.title,
+    description: publishingTask.description ?? "",
+    contentType: "",
+    goal: item.purpose,
+  }
+}
+
+function parseSocialContentIdeasState(value: string | null): SocialContentIdeasState {
+  if (!value) return { version: 1, items: [] }
+
+  try {
+    const parsed = JSON.parse(value)
+    if (!isRecord(parsed) || !Array.isArray(parsed.items)) return { version: 1, items: [] }
+
+    return {
+      version: 1,
+      items: parsed.items.flatMap((item): SocialContentIdeaItem[] => {
+        if (!isRecord(item)) return []
+        const timelineTaskId = typeof item.timeline_task_id === "string" ? item.timeline_task_id : ""
+        if (!timelineTaskId) return []
+
+        return [{
+          slot: typeof item.slot === "number" ? item.slot : 1,
+          timeline_task_id: timelineTaskId,
+          timeline_task_title: typeof item.timeline_task_title === "string" ? item.timeline_task_title : "",
+          sectionTitle: typeof item.sectionTitle === "string" ? item.sectionTitle : "",
+          phase: item.phase === "release_day" || item.phase === "post_release" ? item.phase : "pre_release",
+          purpose: typeof item.purpose === "string" ? item.purpose : "",
+          selectedType: item.selectedType === "generated" || item.selectedType === "custom" ? item.selectedType : null,
+          selectedOptionIndex: typeof item.selectedOptionIndex === "number" ? item.selectedOptionIndex : null,
+          customText: typeof item.customText === "string" ? item.customText : "",
+          options: normalizeSocialOptions(item.options),
+        }]
+      }),
+    }
+  } catch {
+    return { version: 1, items: [] }
+  }
+}
+
+function normalizeSocialOptions(value: unknown): SocialContentOption[] {
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap((option): SocialContentOption[] => {
+    if (!isRecord(option)) return []
+    return [{
+      sourceIdeaId: typeof option.sourceIdeaId === "string" ? option.sourceIdeaId : null,
+      sourceIdeaTitle: typeof option.sourceIdeaTitle === "string" ? option.sourceIdeaTitle : "",
+      type: typeof option.type === "string" ? option.type : "",
+      title: typeof option.title === "string" ? option.title : "",
+      description: typeof option.description === "string" ? option.description : "",
+      proposedScript: typeof option.proposedScript === "string" ? option.proposedScript : "",
+    }]
+  }).slice(0, 3)
+}
+
+function replaceSocialOption(options: SocialContentOption[], optionIndex: number, option: SocialContentOption): SocialContentOption[] {
+  const nextOptions = [...options]
+  nextOptions[optionIndex] = option
+  return nextOptions.slice(0, 3)
+}
+
+function getSocialContentDisplayOverrides(tasks: ReleaseTask[]): Map<string, SocialContentDisplayOverride> {
+  const overrides = new Map<string, SocialContentDisplayOverride>()
+  const completedIdeasTask = tasks.find((task) => isSocialContentIdeasTask(task) && task.status === "completed")
+
+  if (!completedIdeasTask?.ai_output?.trim()) return overrides
+
+  const state = parseSocialContentIdeasState(completedIdeasTask.ai_output)
+
+  state.items.forEach((item) => {
+    if (!item.timeline_task_id) return
+
+    if (item.selectedType === "generated") {
+      if (typeof item.selectedOptionIndex !== "number") return
+      const selectedOption = item.options[item.selectedOptionIndex]
+      if (!selectedOption?.title?.trim()) return
+
+      overrides.set(item.timeline_task_id, {
+        title: selectedOption.title.trim(),
+        description: selectedOption.description?.trim() || null,
+      })
+      return
+    }
+
+    if (item.selectedType === "custom") {
+      const customTitle = item.customText.trim()
+      if (!customTitle) return
+
+      overrides.set(item.timeline_task_id, {
+        title: customTitle,
+        description: "Custom social content idea selected.",
+      })
+    }
+  })
+
+  return overrides
+}
+
+function inferSocialContentPhase(task: ReleaseTask, release: ReleaseProject): SocialContentPhase {
+  const poolPhase = normalizeSocialContentPool(task.content_pool_type)
+  if (poolPhase) return poolPhase
+
+  const releaseDate = parseTimelineDate(release.release_date)
+  const dueDate = parseTimelineDate(task.due_date)
+
+  if (releaseDate && dueDate) {
+    const daysFromRelease = Math.round((dueDate.getTime() - releaseDate.getTime()) / (24 * 60 * 60 * 1000))
+    if (daysFromRelease < 0) return "pre_release"
+    if (daysFromRelease === 0) return "release_day"
+    return "post_release"
+  }
+
+  const text = `${task.task_code ?? ""} ${task.title} ${task.description ?? ""}`.toLowerCase()
+  if (text.includes("release day") || text.includes("release-day")) return "release_day"
+  if (text.includes("post")) return "post_release"
+  return "pre_release"
+}
+
+function buildSocialSectionTitle(phase: SocialContentPhase, index: number, total: number): string {
+  if (phase === "pre_release") return `Pre-release content #${index}`
+  if (phase === "post_release") return `Post-release content #${index}`
+  return total > 1 ? `Release-day content #${index}` : "Release-day content"
+}
+
+function inferSocialContentPurpose(phase: SocialContentPhase, index: number, total: number): string {
+  if (phase === "release_day") {
+    return index <= 1 ? "Release announcement" : "Release-day reminder / listen now"
+  }
+
+  if (phase === "post_release") {
+    return pickCompressedCampaignPurpose([
+      "Audience reaction / engagement",
+      "Meaning / lyrics / behind-the-release reminder",
+      "Social proof / final reminder",
+    ], index, total)
+  }
+
+  if (total === 2) {
+    return index === 1 ? "Awareness / curiosity" : "Snippet / teaser or countdown / call to pre-save"
+  }
+
+  if (total === 3) {
+    return [
+      "Awareness / curiosity",
+      "Storytelling / behind the song",
+      "Countdown / call to pre-save",
+    ][index - 1] ?? "Awareness / curiosity"
+  }
+
+  return pickCompressedCampaignPurpose([
+    "Awareness / curiosity",
+    "Artist/release mood introduction",
+    "Storytelling / behind the song",
+    "Snippet / teaser",
+    "Visual identity / album art / aesthetic teaser",
+    "Countdown / call to pre-save",
+  ], index, total)
+}
+
+function pickCompressedCampaignPurpose(purposes: string[], index: number, total: number): string {
+  if (purposes.length === 0) return "Social content idea"
+  if (total <= 1) return purposes[0]
+
+  const purposeIndex = Math.round(((index - 1) / Math.max(1, total - 1)) * (purposes.length - 1))
+  return purposes[Math.min(purposes.length - 1, Math.max(0, purposeIndex))]
+}
+
 function isReopenableTask(task: ReleaseTask): boolean {
   return isTrackStoryTask(task) ||
     isSongDescriptionTask(task) ||
@@ -5122,6 +7662,7 @@ function isReopenableTask(task: ReleaseTask): boolean {
     isAlbumArtTask(task) ||
     isBannersTask(task) ||
     isSpotifyCanvasTask(task) ||
+    isSocialContentIdeasTask(task) ||
     isReviewSongAnalysisTask(task)
 }
 
@@ -5135,15 +7676,21 @@ function getTaskIcon(iconName: string | null | undefined, completed: boolean): R
 
 function ReleaseTaskCard({
   task,
+  displayTitle,
+  displayDescription,
   updating,
   lockedByDependency = false,
   dependencyTitle,
+  isNextAvailable = false,
   onToggle,
 }: {
   task: ReleaseTask
+  displayTitle?: string | null
+  displayDescription?: string | null
   updating: boolean
   lockedByDependency?: boolean
   dependencyTitle?: string | null
+  isNextAvailable?: boolean
   onToggle: () => void
 }) {
   const completed = task.status === "completed"
@@ -5152,6 +7699,8 @@ function ReleaseTaskCard({
   const reopenable = isReopenableTask(task)
   const locked = ((automatic && completed) || (isRetrieveTrackDataTask(task) && completed)) && !reopenable || lockedByDependency
   const clickable = !locked
+  const title = displayTitle?.trim() || task.title
+  const description = displayDescription === undefined ? task.description : displayDescription
 
   return (
     <button
@@ -5159,7 +7708,9 @@ function ReleaseTaskCard({
       onClick={onToggle}
       disabled={updating || locked}
       className={`w-full rounded-xl border p-4 text-left shadow-[0_16px_42px_rgba(0,0,0,0.28)] transition disabled:cursor-default ${
-        triggered && !completed
+        isNextAvailable
+          ? "border-[var(--release-accent)]/75 bg-[color:var(--release-accent)]/12 shadow-[0_18px_50px_color-mix(in_srgb,var(--release-accent)_20%,rgba(0,0,0,0.28))]"
+          : triggered && !completed
           ? "border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 hover:border-[var(--release-accent)]/75"
           : "border-white/12 bg-slate-950/70 hover:border-white/25"
       } ${lockedByDependency ? "opacity-55 grayscale cursor-not-allowed hover:border-white/12" : ""} ${clickable && !updating ? "hover:-translate-y-0.5" : ""}`}
@@ -5183,7 +7734,7 @@ function ReleaseTaskCard({
             }`}>
               {getTaskIcon(task.icon_name, completed)}
             </span>
-            <h3 className="font-semibold text-white">{task.title}</h3>
+            <h3 className="font-semibold text-white">{title}</h3>
             <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] ${
               completed ? "border-emerald-300/30 text-emerald-200" : "border-white/15 text-slate-300"
             }`}>
@@ -5194,8 +7745,13 @@ function ReleaseTaskCard({
                 Trigger
               </span>
             )}
+            {isNextAvailable && (
+              <span className="rounded-full border border-[var(--release-accent)]/45 bg-[color:var(--release-accent)]/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--release-accent)]">
+                Next
+              </span>
+            )}
           </div>
-          {task.description && <p className="mt-2 text-sm leading-6 text-slate-300">{task.description}</p>}
+          {description && <p className="mt-2 text-sm leading-6 text-slate-300">{description}</p>}
           {lockedByDependency && dependencyTitle && (
             <p className="mt-2 text-xs font-semibold text-slate-400">
               Complete “{dependencyTitle}” first.
@@ -5278,6 +7834,14 @@ function getTaskDependencyState(task: ReleaseTask, taskByCode: Map<string, Relea
     locked: dependencyTask.status !== "completed",
     dependencyTitle: dependencyTask.title,
   }
+}
+
+function getNextAvailableTimelineTask(tasks: ReleaseTask[], taskByCode: Map<string, ReleaseTask>): ReleaseTask | null {
+  return tasks.find((task) => {
+    if (task.status === "completed") return false
+    if (task.task_type === "automatic") return false
+    return !getTaskDependencyState(task, taskByCode).locked
+  }) ?? null
 }
 
 function buildTimelineItems(tasks: ReleaseTask[]): TimelineItem[] {
@@ -5377,6 +7941,7 @@ function buildTrackAnalysisForm(analysis: TrackAnalysis | null) {
     movement_tags: joinTags(analysis?.movement_tags),
     musical_era_tag: analysis?.musical_era_tag ?? "",
     transformer_caption: analysis?.transformer_caption ?? "",
+    lyrics_formatted: analysis?.lyrics_formatted ?? "",
   }
 }
 
@@ -5468,6 +8033,23 @@ function parseAudienceProfile(value: string | null): AudienceProfile {
   }
 }
 
+function hasAudienceProfileContent(profile: AudienceProfile): boolean {
+  return Boolean(
+    profile.audience_summary.trim() ||
+    profile.age_range.trim() ||
+    profile.listener_personality.length ||
+    profile.listener_interests.length ||
+    profile.listener_values.length ||
+    profile.listener_emotions.length ||
+    profile.listening_situations.length ||
+    profile.activities.length ||
+    profile.similar_artists.length ||
+    profile.playlist_categories.length ||
+    profile.playlist_keywords.length ||
+    profile.social_content_angles.length
+  )
+}
+
 function normalizeAudienceText(value: unknown): string {
   return typeof value === "string" ? value : ""
 }
@@ -5510,6 +8092,16 @@ function buildArtworkDownloadUrl(releaseId: string, storagePath: string | null |
   return `/api/releases/artwork/download?${params.toString()}`
 }
 
+function buildContentMockupDownloadUrl(releaseId: string, storagePath: string | null | undefined, filename: string): string {
+  const params = new URLSearchParams({
+    releaseId,
+    path: storagePath ?? "",
+    filename,
+  })
+
+  return `/api/release/content-mockups/download?${params.toString()}`
+}
+
 function buildCanvasDownloadUrl(releaseId: string, storagePath: string | null | undefined, filename: string): string {
   const params = new URLSearchParams({
     releaseId,
@@ -5518,6 +8110,43 @@ function buildCanvasDownloadUrl(releaseId: string, storagePath: string | null | 
   })
 
   return `/api/release/canvas/download?${params.toString()}`
+}
+
+function normalizeSocialContentFormat(format: string, scenes: string[]): SocialMockupFormat {
+  const normalized = format.toLowerCase().replace(/[_-]+/g, " ").trim()
+  const timedScenePattern = /\b(?:\d+\s*[–-]\s*\d+\s*s|\d+:\d{2}\s*[–-]\s*\d+:\d{2})\s*:/
+
+  if (/\b(reel|short form|short-form|video|vertical video|tiktok|tik tok)\b/.test(normalized)) return "reel"
+  if (/\b(post|static|image post|feed post|feed)\b/.test(normalized)) return "post"
+  return scenes.some((scene) => timedScenePattern.test(scene)) ? "reel" : "post"
+}
+
+function getSocialPublishingMockupFormat(mockup: SocialPublishingMockup, fallback: SocialMockupFormat): SocialMockupFormat {
+  return mockup.previewType ?? fallback
+}
+
+function getSocialPublishingMockupLabel(mockup: SocialPublishingMockup, fallback: SocialMockupFormat): string {
+  const format = getSocialPublishingMockupFormat(mockup, fallback)
+  if (format === "post") return `Option ${mockup.optionNumber ?? 1}`
+  if (mockup.shotType === "opening") return "Opening shot"
+  if (mockup.shotType === "middle") return "Middle shot"
+  return "Closing shot"
+}
+
+function getSocialPublishingMockupFileLabel(mockup: SocialPublishingMockup): string {
+  if (mockup.previewType === "post") return `option-${mockup.optionNumber ?? 1}`
+  return mockup.shotType ?? "mockup"
+}
+
+function truncateSocialPublishingText(value: string, maxLength: number): string {
+  const normalized = value.replace(/\s+/g, " ").trim()
+  if (normalized.length <= maxLength) return normalized
+  return `${normalized.slice(0, maxLength).trim()}...`
+}
+
+function getExtensionFromPath(path: string): string {
+  const extension = path.split(".").pop()?.trim()
+  return extension || "webp"
 }
 
 function emptySpotifyCanvasAsset(): SpotifyCanvasSelectedAsset {

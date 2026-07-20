@@ -1,0 +1,24 @@
+<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ReleaseBud">
+  <defs>
+    <linearGradient id="releasebud-gradient" x1="26" y1="22" x2="160" y2="164" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00F5FF"/>
+      <stop offset="0.58" stop-color="#FFD84D"/>
+      <stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+    <filter id="releasebud-glow" x="4" y="4" width="172" height="172" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="6"/>
+      <feGaussianBlur stdDeviation="10"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0.960784 0 0 0 0 1 0 0 0 0.28 0"/>
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+  </defs>
+  <rect width="180" height="180" rx="42" fill="#070A12"/>
+  <g filter="url(#releasebud-glow)">
+    <rect x="22" y="22" width="136" height="136" rx="36" fill="url(#releasebud-gradient)"/>
+    <path d="M72 55.5C72 50.71 77.17 47.71 81.34 50.11L121.88 73.56C126.06 75.98 126.06 82.02 121.88 84.44L81.34 107.89C77.17 110.29 72 107.29 72 102.5V55.5Z" fill="#020617"/>
+  </g>
+</svg>
