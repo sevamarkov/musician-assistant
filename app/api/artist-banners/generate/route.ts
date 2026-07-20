@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
-import sharp from "sharp"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalImageAsWebp } from "@/lib/external-image"
 
 export const runtime = "nodejs"
 
@@ -187,14 +187,13 @@ export async function POST(request: NextRequest) {
       const imageUrl = image?.url
       if (typeof imageUrl !== "string") continue
 
-      const imageResponse = await fetch(imageUrl)
-      if (!imageResponse.ok) continue
-
-      const sourceBuffer = Buffer.from(await imageResponse.arrayBuffer())
-      const webpBuffer = await sharp(sourceBuffer, { failOn: "none" })
-        .rotate()
-        .webp({ quality: 92 })
-        .toBuffer()
+      let webpBuffer: Buffer
+      try {
+        webpBuffer = await downloadExternalImageAsWebp(imageUrl)
+      } catch (error) {
+        console.error("Artist banner image download failed:", error)
+        continue
+      }
       const storagePath = `${user.id}/${artistId}/banners/${Date.now()}-${generationBatchId}-${index}.webp`
 
       const { error: uploadError } = await supabaseAdmin.storage
@@ -230,6 +229,7 @@ export async function POST(request: NextRequest) {
 
       if (insertError) {
         console.error("Artist banner insert failed:", insertError)
+        await supabaseAdmin.storage.from(ARTIST_BANNERS_BUCKET).remove([storagePath])
         continue
       }
 

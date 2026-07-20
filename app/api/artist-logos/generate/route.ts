@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalImageAsWebp } from "@/lib/external-image"
 
 type ArtistRecord = {
   id?: string
@@ -178,51 +179,29 @@ export async function POST(request: NextRequest) {
       const imageUrl = image?.url
 
       if (!imageUrl) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Generated image is missing a URL",
-            imageIndex: index,
-            details: image,
-          },
-          { status: 500 }
-        )
+        console.error(`Generated logo ${index} is missing a URL.`)
+        continue
       }
 
-      const imageResponse = await fetch(imageUrl)
-
-      if (!imageResponse.ok) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Image download failed",
-            imageIndex: index,
-            details: await imageResponse.text().catch(() => null),
-          },
-          { status: 500 }
-        )
+      let imageBuffer: Buffer
+      try {
+        imageBuffer = await downloadExternalImageAsWebp(imageUrl)
+      } catch {
+        console.error(`Generated logo ${index} could not be downloaded.`)
+        continue
       }
-
-      const imageBuffer = await imageResponse.arrayBuffer()
-      const storagePath = `${artistId}/logo-${timestamp}-${index}.png`
+      const storagePath = `${artistId}/logo-${timestamp}-${index}.webp`
 
       const { error: uploadError } = await supabaseAdmin.storage
         .from("artist-logos")
         .upload(storagePath, imageBuffer, {
-          contentType: imageResponse.headers.get("content-type") ?? "image/png",
+          contentType: "image/webp",
           upsert: false,
         })
 
       if (uploadError) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Storage upload failed",
-            imageIndex: index,
-            details: uploadError.message,
-          },
-          { status: 500 }
-        )
+        console.error(`Generated logo ${index} could not be stored:`, uploadError.message)
+        continue
       }
 
       const { data: publicUrlData } = supabaseAdmin.storage
@@ -242,18 +221,16 @@ export async function POST(request: NextRequest) {
         .single()
 
       if (insertError) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Database insert failed",
-            imageIndex: index,
-            details: insertError.message,
-          },
-          { status: 500 }
-        )
+        await supabaseAdmin.storage.from("artist-logos").remove([storagePath])
+        console.error(`Generated logo ${index} record could not be saved:`, insertError.message)
+        continue
       }
 
       savedLogos.push(savedLogo)
+    }
+
+    if (savedLogos.length === 0) {
+      return NextResponse.json({ success: false, error: "Could not save generated logo options." }, { status: 500 })
     }
 
     return NextResponse.json({

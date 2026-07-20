@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalMp4 } from "@/lib/external-video"
 
 export const runtime = "nodejs"
 
@@ -196,13 +197,7 @@ async function ensureCanvasTempStored({
     }
   }
 
-  const videoResponse = await fetch(videoUrl)
-
-  if (!videoResponse.ok) {
-    throw new Error(`Could not download Kling video: ${videoResponse.status}`)
-  }
-
-  const videoBytes = Buffer.from(await videoResponse.arrayBuffer())
+  const videoBytes = await downloadExternalMp4(videoUrl)
   const { error: uploadError } = await supabaseAdmin.storage
     .from(RELEASE_CANVAS_BUCKET)
     .upload(storagePath, videoBytes, {

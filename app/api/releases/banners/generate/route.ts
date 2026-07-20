@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalImageAsWebp } from "@/lib/external-image"
 
 export const runtime = "nodejs"
 
@@ -267,10 +268,13 @@ export async function POST(request: NextRequest) {
       const imageUrl = image?.url
       if (typeof imageUrl !== "string") continue
 
-      const imageResponse = await fetch(imageUrl)
-      if (!imageResponse.ok) continue
-
-      const imageBytes = await imageResponse.arrayBuffer()
+      let imageBytes: Buffer
+      try {
+        imageBytes = await downloadExternalImageAsWebp(imageUrl)
+      } catch (error) {
+        console.error("Release banner image download failed:", error)
+        continue
+      }
       const storagePath = `${user.id}/${releaseRow.id}/banners/temp/${uniquePrefix}-${index}.webp`
       const { error: uploadError } = await supabaseAdmin.storage
         .from(RELEASE_ARTWORK_BUCKET)
@@ -285,7 +289,10 @@ export async function POST(request: NextRequest) {
         .from(RELEASE_ARTWORK_BUCKET)
         .createSignedUrl(storagePath, 60 * 60)
 
-      if (signedUrlError) continue
+      if (signedUrlError) {
+        await supabaseAdmin.storage.from(RELEASE_ARTWORK_BUCKET).remove([storagePath])
+        continue
+      }
 
       options.push({
         storagePath,

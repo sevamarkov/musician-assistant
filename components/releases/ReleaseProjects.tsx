@@ -114,7 +114,7 @@ export default function ReleaseProjects({
     }
 
     if (!isMp3File(file)) {
-      setFormError("Only MP3 audio files are supported for this MVP.")
+      setFormError("Choose a valid MP3 file no larger than 100 MB.")
       return
     }
 
@@ -192,12 +192,13 @@ export default function ReleaseProjects({
     const { error: uploadError } = await supabase.storage
       .from(RELEASE_AUDIO_BUCKET)
       .upload(storagePath, audioFile, {
-        contentType: audioFile.type || "audio/mpeg",
+        contentType: "audio/mpeg",
         upsert: false,
       })
 
     if (uploadError) {
-      setFormError(`Release created, but audio upload failed: ${uploadError.message}`)
+      await supabase.from("releases").delete().eq("id", savedRelease.id).eq("user_id", userId)
+      setFormError(`Audio upload failed: ${uploadError.message}`)
       setSubmitting(false)
       return
     }
@@ -216,7 +217,11 @@ export default function ReleaseProjects({
       .single()
 
     if (updateError || !updatedRelease) {
-      setFormError(`Audio uploaded, but release could not be updated: ${updateError?.message ?? "No release returned."}`)
+      await Promise.all([
+        supabase.storage.from(RELEASE_AUDIO_BUCKET).remove([storagePath]),
+        supabase.from("releases").delete().eq("id", savedRelease.id).eq("user_id", userId),
+      ])
+      setFormError(`Audio uploaded, but the release could not be saved: ${updateError?.message ?? "No release returned."}`)
       setSubmitting(false)
       return
     }
@@ -318,41 +323,22 @@ export default function ReleaseProjects({
     setDeleteError("")
     setDeletingReleaseId(release.id)
 
-    if (release.audio_storage_path) {
-      const { error: storageError } = await supabase.storage
-        .from(RELEASE_AUDIO_BUCKET)
-        .remove([release.audio_storage_path])
-
-      if (storageError) {
-        setDeleteError(`Could not delete release audio: ${storageError.message}`)
-        setDeletingReleaseId(null)
-        return
-      }
-    }
-
-    const { error: tasksError } = await supabase
-      .from("release_tasks")
-      .delete()
-      .eq("user_id", userId)
-      .eq("release_id", release.id)
-
-    if (tasksError) {
-      setDeleteError(`Could not delete release tasks: ${tasksError.message}`)
-      setDeletingReleaseId(null)
-      return
-    }
-
-    const { error: releaseError } = await supabase
-      .from("releases")
-      .delete()
-      .eq("user_id", userId)
-      .eq("id", release.id)
+    const response = await fetch("/api/releases/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ releaseId: release.id }),
+    })
+    const result = await response.json().catch(() => null)
 
     setDeletingReleaseId(null)
 
-    if (releaseError) {
-      setDeleteError(`Could not delete release: ${releaseError.message}`)
+    if (!response.ok || !result?.success) {
+      setDeleteError(result?.error ?? "Could not delete release.")
       return
+    }
+
+    if (result.cleanupPending) {
+      setDeleteError("Release deleted. Some old files are queued for manual cleanup.")
     }
 
     onDeleted(release.id)

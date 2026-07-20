@@ -6,6 +6,7 @@ import {
   KlingCanvasSourceType,
 } from "@/lib/kling/canvasPayload"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalImageAsWebp } from "@/lib/external-image"
 
 export const runtime = "nodejs"
 
@@ -345,13 +346,7 @@ async function prepareCanvasSourceImage({
   preparedSourceDimensions: ImageDimensions
   cropPlanUsed: CanvasCropPlan
 }> {
-  const sourceResponse = await fetch(sourceUrl)
-
-  if (!sourceResponse.ok) {
-    throw new Error(`Could not download Canvas source image: ${sourceResponse.status}`)
-  }
-
-  const sourceBuffer = Buffer.from(await sourceResponse.arrayBuffer())
+  const sourceBuffer = await downloadExternalImageAsWebp(sourceUrl)
   const image = sharp(sourceBuffer, { failOn: "none" }).rotate()
   const metadata = await image.metadata()
   const originalWidth = metadata.width
@@ -398,6 +393,7 @@ async function prepareCanvasSourceImage({
     .createSignedUrl(storagePath, 10 * 60)
 
   if (signedUrlError || !signedUrlData?.signedUrl) {
+    await supabaseAdmin.storage.from(RELEASE_CANVAS_BUCKET).remove([storagePath])
     throw new Error(`Could not sign prepared Canvas source: ${signedUrlError?.message ?? "No signed URL returned."}`)
   }
 

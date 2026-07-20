@@ -37,6 +37,7 @@ import {
 import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { RELEASE_AUDIO_BUCKET, formatReleaseDate } from "@/lib/releases"
 import { supabase } from "@/lib/supabase"
+import { getImageExtension, validateImageUpload } from "@/lib/uploads"
 import { ReleaseProject, ReleaseTask } from "@/types/release"
 import { Json, TrackAnalysis } from "@/types/track-analysis"
 
@@ -1551,15 +1552,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setAlbumArtError("")
     setAlbumArtMessage("")
 
-    const allowedTypes = ["image/png", "image/jpeg", "image/webp"]
-
-    if (!allowedTypes.includes(file.type)) {
+    const validationMessage = validateImageUpload(file)
+    if (validationMessage || file.type === "image/gif") {
       setAlbumArtSaving(false)
-      setAlbumArtError("Upload a PNG, JPEG, or WebP image.")
+      setAlbumArtError(validationMessage ?? "Upload a PNG, JPEG, or WebP image.")
       return null
     }
 
-    const finalStoragePath = `${release.user_id}/${release.id}/artwork/final.webp`
+    const finalStoragePath = `${release.user_id}/${release.id}/artwork/final.${getImageExtension(file)}`
     const { error: uploadError } = await supabase.storage
       .from(RELEASE_ARTWORK_BUCKET)
       .upload(finalStoragePath, file, {
@@ -1588,8 +1588,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setAlbumArtSaving(false)
 
     if (error || !data) {
+      await supabase.storage.from(RELEASE_ARTWORK_BUCKET).remove([finalStoragePath])
       setAlbumArtError(`Could not save uploaded artwork: ${error?.message ?? "No task returned."}`)
       return null
+    }
+
+    const previousStoragePath = albumArtTask.ai_output?.trim()
+    if (previousStoragePath && previousStoragePath !== finalStoragePath && previousStoragePath.startsWith(`${release.user_id}/${release.id}/artwork/`)) {
+      await supabase.storage.from(RELEASE_ARTWORK_BUCKET).remove([previousStoragePath])
     }
 
     const updatedTask = data as unknown as ReleaseTask
@@ -1712,15 +1718,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setBannersError("")
     setBannersMessage("")
 
-    const allowedTypes = ["image/png", "image/jpeg", "image/webp"]
-
-    if (!allowedTypes.includes(file.type)) {
+    const validationMessage = validateImageUpload(file)
+    if (validationMessage || file.type === "image/gif") {
       setBannersSaving(false)
-      setBannersError("Upload a PNG, JPEG, or WebP image.")
+      setBannersError(validationMessage ?? "Upload a PNG, JPEG, or WebP image.")
       return null
     }
 
-    const finalStoragePath = `${release.user_id}/${release.id}/banners/final.webp`
+    const finalStoragePath = `${release.user_id}/${release.id}/banners/final.${getImageExtension(file)}`
     const { error: uploadError } = await supabase.storage
       .from(RELEASE_ARTWORK_BUCKET)
       .upload(finalStoragePath, file, {
@@ -1749,8 +1754,14 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setBannersSaving(false)
 
     if (error || !data) {
+      await supabase.storage.from(RELEASE_ARTWORK_BUCKET).remove([finalStoragePath])
       setBannersError(`Could not save uploaded banner: ${error?.message ?? "No task returned."}`)
       return null
+    }
+
+    const previousStoragePath = bannersTask.ai_output?.trim()
+    if (previousStoragePath && previousStoragePath !== finalStoragePath && previousStoragePath.startsWith(`${release.user_id}/${release.id}/banners/`)) {
+      await supabase.storage.from(RELEASE_ARTWORK_BUCKET).remove([previousStoragePath])
     }
 
     const updatedTask = data as unknown as ReleaseTask

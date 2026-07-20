@@ -54,13 +54,6 @@ export function normalizeGenres(genres: ArtistProfile["genres"]): string[] {
     .filter(Boolean)
 }
 
-export function buildAvatarPath(userId: string, file: File): string {
-  const extensionsByMimeType: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/gif": "gif",
-  }
-  const fileExt = extensionsByMimeType[file.type] ?? "jpg"
-  return `${userId}/avatar.${fileExt}`
+export function buildAvatarPath(userId: string): string {
+  return `${userId}/avatar`
 }

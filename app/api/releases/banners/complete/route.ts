@@ -12,6 +12,7 @@ type BannerTaskRow = {
   release_id: string
   user_id: string
   task_code: string | null
+  ai_output: string | null
 }
 
 export async function POST(request: NextRequest) {
@@ -60,7 +61,7 @@ export async function POST(request: NextRequest) {
 
     const { data: task, error: taskError } = await supabaseAdmin
       .from("release_tasks")
-      .select("id, release_id, user_id, task_code")
+      .select("id, release_id, user_id, task_code, ai_output")
       .eq("id", taskId)
       .eq("user_id", user.id)
       .maybeSingle()
@@ -90,21 +91,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const finalStoragePath = `${user.id}/${bannerTask.release_id}/banners/final.webp`
+    const finalStoragePath = `${user.id}/${bannerTask.release_id}/banners/final-${crypto.randomUUID()}.webp`
 
-    if (selectedStoragePath !== finalStoragePath) {
-      await supabaseAdmin.storage.from(RELEASE_ARTWORK_BUCKET).remove([finalStoragePath])
+    const { error: copyError } = await supabaseAdmin.storage
+      .from(RELEASE_ARTWORK_BUCKET)
+      .copy(selectedStoragePath, finalStoragePath)
 
-      const { error: copyError } = await supabaseAdmin.storage
-        .from(RELEASE_ARTWORK_BUCKET)
-        .copy(selectedStoragePath, finalStoragePath)
-
-      if (copyError) {
-        return NextResponse.json(
-          { success: false, error: `Could not finalize banner: ${copyError.message}` },
-          { status: 500 }
-        )
-      }
+    if (copyError) {
+      return NextResponse.json(
+        { success: false, error: `Could not finalize banner: ${copyError.message}` },
+        { status: 500 }
+      )
     }
 
     const now = new Date().toISOString()
@@ -123,6 +120,7 @@ export async function POST(request: NextRequest) {
       .single()
 
     if (updateError || !updatedTask) {
+      await supabaseAdmin.storage.from(RELEASE_ARTWORK_BUCKET).remove([finalStoragePath])
       return NextResponse.json(
         { success: false, error: updateError?.message ?? "Could not update banners task." },
         { status: 500 }
@@ -131,7 +129,9 @@ export async function POST(request: NextRequest) {
 
     const cleanupPaths = tempStoragePaths
       .filter((path: string) => path.startsWith(`${userReleasePrefix}temp/`))
-      .filter((path: string) => path !== selectedStoragePath)
+    if (bannerTask.ai_output?.startsWith(userReleasePrefix) && bannerTask.ai_output !== finalStoragePath) {
+      cleanupPaths.push(bannerTask.ai_output)
+    }
 
     if (cleanupPaths.length > 0) {
       await supabaseAdmin.storage.from(RELEASE_ARTWORK_BUCKET).remove(cleanupPaths)

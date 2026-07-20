@@ -1,6 +1,7 @@
 import { ReleaseProject } from "@/types/release"
 
 export const RELEASE_AUDIO_BUCKET = "release-audio"
+export const MAX_RELEASE_AUDIO_BYTES = 100 * 1024 * 1024
 
 export const RELEASE_SELECT_COLUMNS = [
   "id",
@@ -50,7 +51,10 @@ export function sanitizeStorageFilename(filename: string): string {
 export function isMp3File(file: File): boolean {
   const lowerName = file.name.toLowerCase()
 
-  return lowerName.endsWith(".mp3") && (!file.type || file.type === "audio/mpeg" || file.type === "audio/mp3")
+  return file.size > 0
+    && file.size <= MAX_RELEASE_AUDIO_BYTES
+    && lowerName.endsWith(".mp3")
+    && (!file.type || file.type === "audio/mpeg" || file.type === "audio/mp3")
 }
 
 export function formatReleaseDate(value: string | null): string {

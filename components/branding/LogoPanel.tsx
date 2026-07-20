@@ -2,7 +2,7 @@
 
 import { ChangeEvent, useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
-import { validateImageUpload } from "@/lib/uploads"
+import { getImageExtension, validateImageUpload } from "@/lib/uploads"
 
 const MAX_GENERATION_ATTEMPTS = 5
 const UPLOADED_LOGO_PROMPT = "User uploaded logo"
@@ -143,7 +143,7 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
     setUploading(true)
     setErrorMessage("")
 
-    const extension = getFileExtension(file)
+    const extension = getImageExtension(file)
     const timestamp = Date.now()
     const storagePath = `${artistId}/uploaded-logo-${timestamp}.${extension}`
 
@@ -180,6 +180,7 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
     event.target.value = ""
 
     if (insertError) {
+      await supabase.storage.from("artist-logos").remove([storagePath])
       setErrorMessage(`Could not save uploaded logo: ${insertError.message}`)
       console.error("Error saving uploaded artist logo:", insertError)
       return
@@ -229,15 +230,18 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
 
     const storagePath = getStoragePathFromPublicUrl(logo.image_url)
 
-    if (storagePath) {
-      const { error: storageError } = await supabase.storage
-        .from("artist-logos")
-        .remove([storagePath])
+    if (selectedLogoId === logo.id) {
+      const { error: brandingError } = await supabase
+        .from("artist_branding")
+        .update({
+          selected_logo_id: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("artist_id", artistId)
 
-      if (storageError) {
+      if (brandingError) {
         setDeletingLogoId(null)
-        setErrorMessage(`Could not delete logo file: ${storageError.message}`)
-        console.error("Error deleting artist logo file:", storageError)
+        setErrorMessage(`Could not clear the selected logo: ${brandingError.message}`)
         return
       }
     }
@@ -255,20 +259,11 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
       return
     }
 
-    if (selectedLogoId === logo.id) {
-      const { error: brandingError } = await supabase
-        .from("artist_branding")
-        .update({
-          selected_logo_id: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("artist_id", artistId)
-
-      if (brandingError) {
-        setDeletingLogoId(null)
-        setErrorMessage(`Logo deleted, but saved logo status could not be cleared: ${brandingError.message}`)
-        console.error("Error clearing selected logo from artist branding:", brandingError)
-        return
+    if (storagePath) {
+      const { error: storageError } = await supabase.storage.from("artist-logos").remove([storagePath])
+      if (storageError) {
+        console.error("Deleted logo record, but file cleanup failed:", storageError)
+        setErrorMessage("Logo removed, but its old file could not be cleaned up automatically.")
       }
     }
 
@@ -460,12 +455,6 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
       </section>
     </section>
   )
-}
-
-function getFileExtension(file: File): string {
-  const extensionFromName = file.name.split(".").pop()?.toLowerCase()
-  const extensionFromType = file.type.split("/")[1]?.toLowerCase()
-  return extensionFromName || extensionFromType || "png"
 }
 
 function getExtensionFromUrl(url: string): string {

@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import OpenAI from "openai"
 import { supabaseAdmin } from "@/lib/supabase-admin"
+import { downloadExternalImageAsWebp } from "@/lib/external-image"
 
 export const runtime = "nodejs"
 
@@ -331,21 +332,19 @@ export async function POST(request: NextRequest) {
         continue
       }
 
-      const imageResponse = await fetch(imageUrl)
-      if (!imageResponse.ok) {
+      let imageBytes: Buffer
+      try {
+        imageBytes = await downloadExternalImageAsWebp(imageUrl)
+      } catch {
         failedPrompts.push({ type: plan.promptType, error: "Could not download Ideogram image." })
         continue
       }
-
-      const imageBytes = await imageResponse.arrayBuffer()
-      const contentType = imageResponse.headers.get("content-type") || "image/webp"
-      const extension = contentType.includes("png") ? "png" : contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "webp"
       const pathLabel = plan.previewType === "post" ? `option-${plan.optionNumber ?? mockups.length + 1}` : plan.shotType ?? `mockup-${mockups.length + 1}`
-      const storagePath = `${user.id}/${releaseRow.id}/${publishingTask.task_code}/${batchId}-${pathLabel}.${extension}`
+      const storagePath = `${user.id}/${releaseRow.id}/${publishingTask.task_code}/${batchId}-${pathLabel}.webp`
       const { error: uploadError } = await supabaseAdmin.storage
         .from(CONTENT_MOCKUPS_BUCKET)
         .upload(storagePath, imageBytes, {
-          contentType,
+          contentType: "image/webp",
           upsert: false,
         })
 
@@ -421,7 +420,19 @@ export async function POST(request: NextRequest) {
       .single()
 
     if (updateError || !updatedTask) {
+      await supabaseAdmin.storage
+        .from(CONTENT_MOCKUPS_BUCKET)
+        .remove(mockups.map((mockup) => mockup.imagePath))
       return NextResponse.json({ success: false, error: updateError?.message ?? "Could not save social content mockups." }, { status: updateError ? 500 : 404 })
+    }
+
+    const currentPaths = new Set(mockups.map((mockup) => mockup.imagePath))
+    const stalePaths = (aiOutput.mockups ?? [])
+      .map((mockup) => mockup.imagePath)
+      .filter((path): path is string => typeof path === "string" && path.startsWith(`${user.id}/${releaseRow.id}/`) && !currentPaths.has(path))
+    if (stalePaths.length > 0) {
+      const { error: cleanupError } = await supabaseAdmin.storage.from(CONTENT_MOCKUPS_BUCKET).remove(stalePaths)
+      if (cleanupError) console.error("Old social mockup cleanup failed:", cleanupError.message)
     }
 
     return NextResponse.json({

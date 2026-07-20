@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: validationMessage }, { status: 400 })
   }
 
-  const avatarPath = buildAvatarPath(user.id, avatar)
+  const avatarPath = buildAvatarPath(user.id)
   const { error: uploadError } = await supabase.storage
     .from("avatars")
     .upload(avatarPath, avatar, {
