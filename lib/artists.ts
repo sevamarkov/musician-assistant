@@ -55,8 +55,12 @@ export function normalizeGenres(genres: ArtistProfile["genres"]): string[] {
 }
 
 export function buildAvatarPath(userId: string, file: File): string {
-  const fileExtFromName = file.name.split(".").pop()?.toLowerCase()
-  const fileExtFromType = file.type.split("/")[1]?.toLowerCase()
-  const fileExt = fileExtFromName || fileExtFromType || "jpg"
-  return `${userId}-${Date.now()}.${fileExt}`
+  const extensionsByMimeType: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  }
+  const fileExt = extensionsByMimeType[file.type] ?? "jpg"
+  return `${userId}/avatar.${fileExt}`
 }

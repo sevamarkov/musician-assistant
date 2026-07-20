@@ -5,7 +5,8 @@ import { FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import type { User } from "@supabase/supabase-js"
 import { BadgeCheck, Camera, MapPin, Sparkles, UserRound } from "lucide-react"
-import { ARTIST_TYPES, GENRE_GROUPS, buildAvatarPath } from "@/lib/artists"
+import { ARTIST_TYPES, GENRE_GROUPS } from "@/lib/artists"
+import { uploadArtistAvatar } from "@/lib/avatar-upload"
 import { supabase } from "@/lib/supabase"
 import { validateImageUpload } from "@/lib/uploads"
 import { ArtistType } from "@/types/artist"
@@ -102,27 +103,16 @@ export default function OnboardingPage() {
       }
 
       setUploadingAvatar(true)
-      const avatarPath = buildAvatarPath(user.id, avatarFile)
-
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(avatarPath, avatarFile, {
-          upsert: true,
-          contentType: avatarFile.type || undefined,
-        })
-
-      if (uploadError) {
-        setErrorMessage(`Avatar upload failed: ${uploadError.message}`)
+      try {
+        avatarUrl = await uploadArtistAvatar(avatarFile)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not upload the artist image."
+        setErrorMessage(`${message} You can continue without an image by submitting again.`)
+        setAvatarFile(null)
         setUploadingAvatar(false)
         setSubmitting(false)
         return
       }
-
-      const { data: publicUrlData } = supabase.storage
-        .from("avatars")
-        .getPublicUrl(avatarPath)
-
-      avatarUrl = publicUrlData.publicUrl
       setUploadingAvatar(false)
     }
 

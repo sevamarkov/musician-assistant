@@ -6,7 +6,8 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { BadgeCheck, Camera, MapPin, Sparkles, UserRound } from "lucide-react"
 import ArtistAvatar from "@/components/artist/ArtistAvatar"
-import { ARTIST_TYPES, GENRE_GROUPS, buildAvatarPath, normalizeGenres } from "@/lib/artists"
+import { ARTIST_TYPES, GENRE_GROUPS, normalizeGenres } from "@/lib/artists"
+import { uploadArtistAvatar } from "@/lib/avatar-upload"
 import { supabase } from "@/lib/supabase"
 import { validateImageUpload } from "@/lib/uploads"
 import { ArtistProfile, ArtistType } from "@/types/artist"
@@ -106,27 +107,16 @@ export default function EditProfilePage() {
     setUploadingAvatar(true)
     setMessage("")
 
-    const avatarPath = buildAvatarPath(profile.user_id, file)
+    let avatarUrl: string
 
-    const { error: uploadError } = await supabase.storage
-      .from("avatars")
-      .upload(avatarPath, file, {
-        upsert: true,
-        contentType: file.type || undefined,
-      })
-
-    if (uploadError) {
-      setMessage(uploadError.message)
+    try {
+      avatarUrl = await uploadArtistAvatar(file)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not upload the artist image.")
       setUploadingAvatar(false)
       event.target.value = ""
       return
     }
-
-    const { data: publicUrlData } = supabase.storage
-      .from("avatars")
-      .getPublicUrl(avatarPath)
-
-    const avatarUrl = publicUrlData.publicUrl
 
     const { error: updateError } = await supabase
       .from("artists")
