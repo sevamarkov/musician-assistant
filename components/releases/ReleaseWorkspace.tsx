@@ -9,6 +9,7 @@ import {
   Camera,
   Bookmark,
   CircleCheck,
+  CircleAlert,
   ClipboardList,
   Download,
   FileAudio,
@@ -17,6 +18,7 @@ import {
   Heart,
   Image as ImageIcon,
   ListChecks,
+  LoaderCircle,
   Maximize2,
   Megaphone,
   MessageCircle,
@@ -38,7 +40,7 @@ import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { RELEASE_AUDIO_BUCKET, formatReleaseDate } from "@/lib/releases"
 import { supabase } from "@/lib/supabase"
 import { getImageExtension, validateImageUpload } from "@/lib/uploads"
-import { ReleaseProject, ReleaseTask } from "@/types/release"
+import { CyaniteAnalysisJob, ReleaseProject, ReleaseTask } from "@/types/release"
 import { Json, TrackAnalysis } from "@/types/track-analysis"
 
 type ReleaseWorkspaceProps = {
@@ -471,6 +473,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [trackAnalysisSaving, setTrackAnalysisSaving] = useState(false)
   const [lyricsRetrying, setLyricsRetrying] = useState(false)
   const [trackAnalysisMessage, setTrackAnalysisMessage] = useState("")
+  const [cyaniteJob, setCyaniteJob] = useState<CyaniteAnalysisJob | null>(null)
+  const [cyaniteJobLoading, setCyaniteJobLoading] = useState(false)
   const [reviewAnalysisTask, setReviewAnalysisTask] = useState<ReleaseTask | null>(null)
   const [artistPerspective, setArtistPerspective] = useState<ArtistPerspective>("solo")
   const [artistName, setArtistName] = useState("Artist")
@@ -635,6 +639,16 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [release.id])
 
+  const loadCyaniteJob = useCallback(async () => {
+    const response = await fetch(`/api/releases/analyze?releaseId=${encodeURIComponent(release.id)}`)
+    const result = await response.json().catch(() => null)
+    if (response.ok && result?.success) {
+      setCyaniteJob((result.job as CyaniteAnalysisJob | null) ?? null)
+      return result.job as CyaniteAnalysisJob | null
+    }
+    return null
+  }, [release.id])
+
   useEffect(() => {
     let active = true
     const artworkTask = tasks.find((task) => task.task_code === ALBUM_ART_TASK_CODE)
@@ -793,6 +807,34 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [release.id])
 
+  useEffect(() => {
+    let active = true
+    const timer = window.setTimeout(() => {
+      loadCyaniteJob().then((job) => {
+        if (!active || job?.status !== "completed") return
+        loadReleaseTasks()
+        loadTrackAnalysis()
+      })
+    }, 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadCyaniteJob])
+
+  useEffect(() => {
+    if (cyaniteJob?.status !== "uploading" && cyaniteJob?.status !== "processing") return
+    const interval = window.setInterval(async () => {
+      const job = await loadCyaniteJob()
+      if (job?.status === "completed") {
+        await Promise.all([loadReleaseTasks(), loadTrackAnalysis()])
+      }
+    }, 5000)
+    return () => window.clearInterval(interval)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cyaniteJob?.status, loadCyaniteJob])
+
   const saveReleaseDate = async (nextDate: string) => {
     setSaving(true)
     setErrorMessage("")
@@ -859,7 +901,37 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     }
   }
 
+  const startTrackAnalysis = async (task: ReleaseTask) => {
+    if (!release.audio_storage_path || cyaniteJobLoading || cyaniteJob?.status === "uploading" || cyaniteJob?.status === "processing") return
+
+    setCyaniteJobLoading(true)
+    setTaskMessage("")
+    const response = await fetch("/api/releases/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ releaseId: release.id, taskId: task.id }),
+    })
+    const result = await response.json().catch(() => null)
+    setCyaniteJobLoading(false)
+
+    if (result?.job) setCyaniteJob(result.job as CyaniteAnalysisJob)
+    if (!response.ok || !result?.success) {
+      setTaskMessage(result?.error ?? "Could not start track analysis.")
+      return
+    }
+
+    if (result.task) {
+      const updatedTask = result.task as ReleaseTask
+      setTasks((current) => current.map((item) => item.id === updatedTask.id ? updatedTask : item))
+    }
+    setTaskMessage(result.alreadyComplete ? "Track analysis is already available." : "Analysis started. This can take a few minutes.")
+  }
+
   const handleTaskToggle = async (task: ReleaseTask) => {
+    if (isRetrieveTrackDataTask(task)) {
+      setTaskMessage("Use Start Analysis inside the Track Data task. Analysis never starts from the checkbox or task card.")
+      return
+    }
     if (isSocialContentIdeasTask(task)) {
       setSocialIdeasTask(task)
       setSocialIdeasError("")
@@ -2309,6 +2381,10 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           errorMessage={tasksError}
           actionMessage={taskMessage}
           updatingTaskId={updatingTaskId}
+          audioAvailable={Boolean(release.audio_storage_path)}
+          cyaniteJob={cyaniteJob}
+          cyaniteJobLoading={cyaniteJobLoading}
+          onStartAnalysis={startTrackAnalysis}
           onTaskToggle={handleTaskToggle}
         />
       </div>
@@ -6834,6 +6910,10 @@ function ReleaseTimeline({
   errorMessage,
   actionMessage,
   updatingTaskId,
+  audioAvailable,
+  cyaniteJob,
+  cyaniteJobLoading,
+  onStartAnalysis,
   onTaskToggle,
 }: {
   tasks: ReleaseTask[]
@@ -6841,6 +6921,10 @@ function ReleaseTimeline({
   errorMessage: string
   actionMessage: string
   updatingTaskId: string | null
+  audioAvailable: boolean
+  cyaniteJob: CyaniteAnalysisJob | null
+  cyaniteJobLoading: boolean
+  onStartAnalysis: (task: ReleaseTask) => void
   onTaskToggle: (task: ReleaseTask) => void
 }) {
   const timelineItems = useMemo(() => buildTimelineItems(tasks), [tasks])
@@ -6919,6 +7003,10 @@ function ReleaseTimeline({
                     displayOverrides={socialContentDisplayOverrides}
                     updatingTaskId={updatingTaskId}
                     nextAvailableTaskId={shouldScrollToNextTask && nextAvailableTask ? nextAvailableTask.id : null}
+                    audioAvailable={audioAvailable}
+                    cyaniteJob={cyaniteJob}
+                    cyaniteJobLoading={cyaniteJobLoading}
+                    onStartAnalysis={onStartAnalysis}
                     onTaskToggle={onTaskToggle}
                   />
                 </div>
@@ -6937,6 +7025,10 @@ function TimelineTaskRow({
   displayOverrides,
   updatingTaskId,
   nextAvailableTaskId,
+  audioAvailable,
+  cyaniteJob,
+  cyaniteJobLoading,
+  onStartAnalysis,
   onTaskToggle,
 }: {
   item: Extract<TimelineItem, { type: "task-row" }>
@@ -6944,6 +7036,10 @@ function TimelineTaskRow({
   displayOverrides: Map<string, SocialContentDisplayOverride>
   updatingTaskId: string | null
   nextAvailableTaskId: string | null
+  audioAvailable: boolean
+  cyaniteJob: CyaniteAnalysisJob | null
+  cyaniteJobLoading: boolean
+  onStartAnalysis: (task: ReleaseTask) => void
   onTaskToggle: (task: ReleaseTask) => void
 }) {
   const { leftTask, rightTask, leftDate, rightDate } = item
@@ -6964,6 +7060,10 @@ function TimelineTaskRow({
             lockedByDependency={leftDependency?.locked ?? false}
             dependencyTitle={leftDependency?.dependencyTitle ?? null}
             isNextAvailable={nextAvailableTaskId === leftTask.id}
+            audioAvailable={audioAvailable}
+            cyaniteJob={cyaniteJob}
+            cyaniteJobLoading={cyaniteJobLoading}
+            onStartAnalysis={() => onStartAnalysis(leftTask)}
             onToggle={() => onTaskToggle(leftTask)}
           />
         )}
@@ -6985,6 +7085,10 @@ function TimelineTaskRow({
             lockedByDependency={rightDependency?.locked ?? false}
             dependencyTitle={rightDependency?.dependencyTitle ?? null}
             isNextAvailable={nextAvailableTaskId === rightTask.id}
+            audioAvailable={audioAvailable}
+            cyaniteJob={cyaniteJob}
+            cyaniteJobLoading={cyaniteJobLoading}
+            onStartAnalysis={() => onStartAnalysis(rightTask)}
             onToggle={() => onTaskToggle(rightTask)}
           />
         )}
@@ -7002,6 +7106,10 @@ function TimelineTaskRow({
               lockedByDependency={leftDependency?.locked ?? false}
               dependencyTitle={leftDependency?.dependencyTitle ?? null}
               isNextAvailable={nextAvailableTaskId === leftTask.id}
+              audioAvailable={audioAvailable}
+              cyaniteJob={cyaniteJob}
+              cyaniteJobLoading={cyaniteJobLoading}
+              onStartAnalysis={() => onStartAnalysis(leftTask)}
               onToggle={() => onTaskToggle(leftTask)}
             />
           </>
@@ -7017,6 +7125,10 @@ function TimelineTaskRow({
               lockedByDependency={rightDependency?.locked ?? false}
               dependencyTitle={rightDependency?.dependencyTitle ?? null}
               isNextAvailable={nextAvailableTaskId === rightTask.id}
+              audioAvailable={audioAvailable}
+              cyaniteJob={cyaniteJob}
+              cyaniteJobLoading={cyaniteJobLoading}
+              onStartAnalysis={() => onStartAnalysis(rightTask)}
               onToggle={() => onTaskToggle(rightTask)}
             />
           </>
@@ -7693,6 +7805,10 @@ function ReleaseTaskCard({
   lockedByDependency = false,
   dependencyTitle,
   isNextAvailable = false,
+  audioAvailable,
+  cyaniteJob,
+  cyaniteJobLoading,
+  onStartAnalysis,
   onToggle,
 }: {
   task: ReleaseTask
@@ -7702,6 +7818,10 @@ function ReleaseTaskCard({
   lockedByDependency?: boolean
   dependencyTitle?: string | null
   isNextAvailable?: boolean
+  audioAvailable: boolean
+  cyaniteJob: CyaniteAnalysisJob | null
+  cyaniteJobLoading: boolean
+  onStartAnalysis: () => void
   onToggle: () => void
 }) {
   const completed = task.status === "completed"
@@ -7712,13 +7832,22 @@ function ReleaseTaskCard({
   const clickable = !locked
   const title = displayTitle?.trim() || task.title
   const description = displayDescription === undefined ? task.description : displayDescription
+  const trackDataTask = isRetrieveTrackDataTask(task)
+  const analysisRunning = trackDataTask && (cyaniteJobLoading || cyaniteJob?.status === "uploading" || cyaniteJob?.status === "processing")
+  const analysisFailed = trackDataTask && cyaniteJob?.status === "failed"
+  const analysisComplete = trackDataTask && completed
+  const canStartAnalysis = trackDataTask && audioAvailable && !completed && !analysisRunning && cyaniteJob?.status !== "completed"
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={updating || locked ? -1 : 0}
       onClick={onToggle}
-      disabled={updating || locked}
-      className={`w-full rounded-xl border p-4 text-left shadow-[0_16px_42px_rgba(0,0,0,0.28)] transition disabled:cursor-default ${
+      onKeyDown={(event) => {
+        if ((event.key === "Enter" || event.key === " ") && !updating && !locked) onToggle()
+      }}
+      aria-disabled={updating || locked}
+      className={`w-full rounded-xl border p-4 text-left shadow-[0_16px_42px_rgba(0,0,0,0.28)] transition ${updating || locked ? "cursor-default" : "cursor-pointer"} ${
         isNextAvailable
           ? "border-[var(--release-accent)]/75 bg-[color:var(--release-accent)]/12 shadow-[0_18px_50px_color-mix(in_srgb,var(--release-accent)_20%,rgba(0,0,0,0.28))]"
           : triggered && !completed
@@ -7763,6 +7892,32 @@ function ReleaseTaskCard({
             )}
           </div>
           {description && <p className="mt-2 text-sm leading-6 text-slate-300">{description}</p>}
+          {trackDataTask && (
+            <div className="mt-3 space-y-2" onClick={(event) => event.stopPropagation()}>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onStartAnalysis}
+                  disabled={!canStartAnalysis}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[var(--release-accent)]/45 bg-[color:var(--release-accent)]/10 px-3 py-2 text-xs font-semibold text-[var(--release-accent)] transition hover:border-[var(--release-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {analysisRunning && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  {analysisRunning ? "Analysis running" : analysisFailed ? "Retry Analysis" : analysisComplete ? "Analysis complete" : "Start Analysis"}
+                </button>
+                {analysisRunning && <span className="text-xs text-slate-400">Waiting for Cyanite…</span>}
+                {!audioAvailable && !completed && <span className="text-xs text-slate-400">Upload an MP3 to enable analysis.</span>}
+              </div>
+              {analysisFailed && (
+                <details className="rounded-lg border border-red-400/25 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold" title={cyaniteJob?.error_message ?? "Analysis failed"}>
+                    <CircleAlert className="h-4 w-4" aria-hidden="true" />
+                    Analysis failed — view details
+                  </summary>
+                  <p className="mt-2 leading-5">{cyaniteJob?.error_message ?? "Cyanite could not complete the analysis. You can retry."}</p>
+                </details>
+              )}
+            </div>
+          )}
           {lockedByDependency && dependencyTitle && (
             <p className="mt-2 text-xs font-semibold text-slate-400">
               Complete “{dependencyTitle}” first.
@@ -7771,7 +7926,7 @@ function ReleaseTaskCard({
           {updating && <p className="mt-2 text-xs text-slate-400">{triggered ? "Analyzing track..." : "Updating..."}</p>}
         </div>
       </div>
-    </button>
+    </div>
   )
 }
 

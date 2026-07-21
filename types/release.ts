@@ -22,6 +22,19 @@ export type ReleaseProject = {
   updated_at: string | null
 }
 
+export type CyaniteAnalysisJobStatus = "uploading" | "processing" | "completed" | "failed"
+
+export type CyaniteAnalysisJob = {
+  id: string
+  release_id: string
+  task_id: string
+  status: CyaniteAnalysisJobStatus
+  error_message: string | null
+  started_at: string
+  finished_at: string | null
+  updated_at: string
+}
+
 export type ReleaseInsert = {
   user_id: string
   artist_id?: string | null

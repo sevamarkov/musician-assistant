@@ -1,6 +1,9 @@
 import crypto from "node:crypto"
+import { after } from "next/server"
+import { markCyaniteAnalysisFailed, refreshAndPersistCyaniteAnalysis } from "@/lib/cyanite-analysis"
 
 export const runtime = "nodejs"
+export const maxDuration = 60
 
 const isDevelopment = process.env.NODE_ENV === "development"
 
@@ -40,9 +43,45 @@ export async function POST(request: Request) {
     console.warn("Cyanite webhook accepted without signature in development mode.")
   }
 
+  const event = parseCyaniteEvent(body)
   console.log("Cyanite webhook received:", summarizeCyaniteEvent(body))
 
+  if (event) {
+    after(async () => {
+      try {
+        if (event.status === "failed") {
+          await markCyaniteAnalysisFailed(event.libraryTrackId, "Cyanite reported that analysis failed.")
+          return
+        }
+
+        await refreshAndPersistCyaniteAnalysis(event.libraryTrackId)
+      } catch (error) {
+        console.error("Cyanite webhook processing failed", {
+          libraryTrackId: event.libraryTrackId,
+          error: error instanceof Error ? error.message : "Unknown error",
+        })
+      }
+    })
+  }
+
   return Response.json({ ok: true })
+}
+
+function parseCyaniteEvent(body: unknown): { libraryTrackId: string; status: "finished" | "failed" } | null {
+  if (!body || typeof body !== "object") return null
+  const payload = body as {
+    version?: unknown
+    resource?: { type?: unknown; id?: unknown }
+    event?: { type?: unknown; status?: unknown }
+  }
+  const supportedEvent = payload.event?.type === "AudioAnalysisV6" || payload.event?.type === "AudioAnalysisV7"
+  const eventStatus = payload.event?.status
+  const supportedStatus = eventStatus === "finished" || eventStatus === "failed"
+  if (String(payload.version) !== "2" || payload.resource?.type !== "LibraryTrack" ||
+      typeof payload.resource.id !== "string" || !supportedEvent || !supportedStatus) {
+    return null
+  }
+  return { libraryTrackId: payload.resource.id, status: eventStatus as "finished" | "failed" }
 }
 
 function parseJson(rawBody: string): unknown {
