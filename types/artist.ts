@@ -3,6 +3,7 @@ export type ArtistType = "singer/songwriter" | "producer" | "band" | "instrument
 export type ArtistProfile = {
   id?: string
   user_id: string
+  user_role?: "beta_tester" | "admin" | "normal_user" | null
   artist_type: string
   artist_name: string
   genres: string[] | string | null

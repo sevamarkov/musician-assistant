@@ -96,7 +96,7 @@ export default function DashboardPage() {
 
       const { data: artist, error: artistError } = await supabase
         .from("artists")
-        .select("id, user_id, artist_type, artist_name, genres, country, short_bio, avatar_url")
+        .select("id, user_id, user_role, artist_type, artist_name, genres, country, short_bio, avatar_url")
         .eq("user_id", userData.user.id)
         .maybeSingle()
 
@@ -473,6 +473,7 @@ export default function DashboardPage() {
               <ReleaseProjects
                 userId={profile.user_id}
                 artistId={profile.id ?? null}
+                userRole={profile.user_role ?? null}
                 locked={!releaseProjectsUnlocked}
                 releases={releases}
                 loading={releasesLoading}

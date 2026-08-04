@@ -56,7 +56,7 @@ export default function OpenGraphImage() {
         <div style={{ display: "flex", gap: 14, color: "rgba(255,255,255,0.78)", fontSize: 24, fontWeight: 700 }}>
           <span>Early Access</span>
           <span>•</span>
-          <span>Grand Opening July 21, 2026</span>
+          <span>Priority Beta Whitelist</span>
           <span>•</span>
           <span>releasebud.com</span>
         </div>

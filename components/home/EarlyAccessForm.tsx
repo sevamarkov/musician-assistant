@@ -18,7 +18,7 @@ export default function EarlyAccessForm() {
   const isSubmitting = state === "submitting"
   const message = useMemo(() => {
     if (state === "success") {
-      return "You’re on the list! We’ll reach out when early access opens."
+      return "You’re on the whitelist! We’ll reach out with priority beta access."
     }
 
     if (state === "duplicate") {

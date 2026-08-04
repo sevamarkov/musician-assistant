@@ -7,7 +7,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
-  PartyPopper,
   FileText,
   Headphones,
   Image as ImageIcon,
@@ -98,7 +97,7 @@ const workflow = [
 ]
 
 const highlights = [
-  "AI-generated artist bios and branding direction",
+  "Tailored AI-assisted artist bios and branding direction",
   "Cyanite-powered audio analysis already integrated",
   "Song descriptions based on track story and audio data",
   "Release timeline with locked and unlocked task flow",
@@ -131,7 +130,7 @@ const faqItems = [
   {
     question: "What does Early Access include?",
     answer:
-      "Early Access gives first users a chance to try ReleaseBud before the public launch, help shape the product, and provide feedback on music release planning, artist branding, Spotify assets, playlist pitching, and promotion workflows.",
+      "Early Access gives the first invited artists priority beta access to ReleaseBud, with a chance to help shape music release planning, artist branding, Spotify assets, playlist pitching, and promotion workflows.",
   },
 ]
 
@@ -226,8 +225,8 @@ function HeroSection() {
             Release prep for independent musicians
           </p>
           <div className="mt-5 inline-flex flex-wrap items-center gap-3 rounded-full border border-amber-200/30 bg-amber-200/10 px-4 py-2 text-sm font-bold text-amber-100 shadow-[0_0_32px_rgba(251,191,36,0.12)]">
-            <PartyPopper className="h-4 w-4" aria-hidden="true" />
-            Grand Opening: Tuesday, August 4, 2026
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            Priority beta access for first artists
           </div>
           <h1 className="mt-7 max-w-[42rem] text-4xl font-semibold leading-[1.04] tracking-tight text-white sm:text-5xl lg:text-[3.55rem] xl:text-[3.25rem] 2xl:text-[3.45rem]">
             ReleaseBud: AI-Powered Music Release & Promotion Assistant for Independent Artists
@@ -467,19 +466,21 @@ function EarlyAccessSection() {
           <div className="mt-6 rounded-[1.75rem] border border-amber-200/25 bg-[radial-gradient(circle_at_18%_20%,rgba(251,191,36,0.22),transparent_30%),linear-gradient(135deg,rgba(255,255,255,0.075),rgba(255,255,255,0.025))] p-5 shadow-[0_24px_70px_rgba(251,191,36,0.1)]">
             <div className="flex items-start gap-4">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-200/30 bg-amber-200/15 text-amber-100">
-                <PartyPopper className="h-6 w-6" aria-hidden="true" />
+                <Sparkles className="h-6 w-6" aria-hidden="true" />
               </span>
               <div>
-                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-amber-100">Grand Opening</p>
-                <p className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">Tuesday, August 4, 2026</p>
+                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-amber-100">Priority Beta</p>
+                <p className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  We&apos;re inviting the first artists into ReleaseBud.
+                </p>
                 <p className="mt-2 text-sm leading-6 text-amber-50/80">
-                  Early access signups will help shape the final stretch before ReleaseBud opens its doors.
+                  Join the whitelist for priority beta access.
                 </p>
               </div>
             </div>
           </div>
           <p className="mt-5 text-lg leading-8 text-slate-300">
-            We&apos;re opening ReleaseBud to a small group of independent musicians, producers, and composers who want to save time on release prep, branding, visuals, playlist pitching, and promo tasks. Join the early access list and help shape the product before the public launch.
+            We&apos;re inviting a small group of independent musicians, producers, and composers who want to save time on release prep, branding, visuals, playlist pitching, and promo tasks. Join the whitelist and help shape ReleaseBud as the beta opens up.
           </p>
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
             {["Independent artists", "Producers", "Composers"].map((label) => (

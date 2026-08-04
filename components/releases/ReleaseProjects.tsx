@@ -9,10 +9,13 @@ import {
   buildReleaseSlug,
   buildUniqueReleaseSlug,
   formatReleaseDate,
+  getBetaReleaseProjectAllowance,
   isMp3File,
+  mapReleaseInsertError,
   sanitizeStorageFilename,
 } from "@/lib/releases"
 import { supabase } from "@/lib/supabase"
+import type { ArtistUserRole } from "@/lib/releases"
 import { ReleaseProject } from "@/types/release"
 
 type ReleaseTaskStatusContext = {
@@ -30,6 +33,7 @@ type ReleaseTaskStatusContext = {
 type ReleaseProjectsProps = {
   userId: string
   artistId?: string | null
+  userRole?: ArtistUserRole | string | null
   locked?: boolean
   releases: ReleaseProject[]
   loading: boolean
@@ -41,6 +45,7 @@ type ReleaseProjectsProps = {
 export default function ReleaseProjects({
   userId,
   artistId,
+  userRole,
   locked = false,
   releases,
   loading,
@@ -59,6 +64,9 @@ export default function ReleaseProjects({
   const [deleteError, setDeleteError] = useState("")
   const [deletingReleaseId, setDeletingReleaseId] = useState<string | null>(null)
   const [releaseStatusLabels, setReleaseStatusLabels] = useState<Record<string, string>>({})
+  const betaAllowance = getBetaReleaseProjectAllowance(userRole, releases)
+  const createDisabledReason = betaAllowance?.disabledReason ?? ""
+  const createDisabled = Boolean(createDisabledReason)
 
   useEffect(() => {
     let active = true
@@ -104,6 +112,12 @@ export default function ReleaseProjects({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormError("")
+
+    if (createDisabledReason) {
+      setFormError(createDisabledReason)
+      setShowForm(false)
+      return
+    }
 
     const trimmedTitle = title.trim()
     if (!trimmedTitle) {
@@ -161,6 +175,14 @@ export default function ReleaseProjects({
       .single()
 
     if (insertError || !release) {
+      const friendlyInsertError = mapReleaseInsertError(insertError)
+      if (friendlyInsertError) {
+        setFormError(friendlyInsertError)
+        setShowForm(false)
+        setSubmitting(false)
+        return
+      }
+
       if (insertError?.code !== "23505" || slug !== baseSlug) {
         setFormError(`Could not create release: ${insertError?.message ?? "No release returned."}`)
         setSubmitting(false)
@@ -185,6 +207,14 @@ export default function ReleaseProjects({
         .single()
 
       if (fallbackInsertError || !fallbackRelease) {
+        const friendlyFallbackInsertError = mapReleaseInsertError(fallbackInsertError)
+        if (friendlyFallbackInsertError) {
+          setFormError(friendlyFallbackInsertError)
+          setShowForm(false)
+          setSubmitting(false)
+          return
+        }
+
         setFormError(`Could not create release: ${fallbackInsertError?.message ?? "No release returned."}`)
         setSubmitting(false)
         return
@@ -355,6 +385,17 @@ export default function ReleaseProjects({
     onDeleted(release.id)
   }
 
+  const openCreateForm = () => {
+    if (createDisabledReason) {
+      setFormError(createDisabledReason)
+      setShowForm(false)
+      return
+    }
+
+    setFormError("")
+    setShowForm(true)
+  }
+
   if (locked) {
     return (
       <section
@@ -394,12 +435,30 @@ export default function ReleaseProjects({
         </div>
         <button
           type="button"
-          onClick={() => setShowForm((current) => !current)}
-          className="inline-flex items-center justify-center rounded-lg border border-[var(--brand-accent,#FFD84D)]/35 bg-[var(--brand-accent,#FFD84D)] px-4 py-2 text-sm font-semibold text-[var(--brand-accent-foreground,#0F172A)] transition hover:brightness-110"
+          onClick={() => {
+            if (showForm) {
+              setShowForm(false)
+              return
+            }
+
+            openCreateForm()
+          }}
+          disabled={createDisabled}
+          title={createDisabledReason || undefined}
+          className="inline-flex items-center justify-center rounded-lg border border-[var(--brand-accent,#FFD84D)]/35 bg-[var(--brand-accent,#FFD84D)] px-4 py-2 text-sm font-semibold text-[var(--brand-accent-foreground,#0F172A)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:brightness-100"
         >
           {showForm ? "Close Form" : "Create New Release"}
         </button>
       </div>
+
+      {betaAllowance && (
+        <div className="mt-4 rounded-lg border border-cyan-200/20 bg-cyan-300/10 px-4 py-3 text-sm text-cyan-50">
+          <p className="font-semibold">{betaAllowance.statusText}</p>
+          {betaAllowance.disabledReason && (
+            <p className="mt-1 text-cyan-100/80">{betaAllowance.disabledReason}</p>
+          )}
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={handleSubmit} className="mt-5 grid gap-4 rounded-xl border border-white/12 bg-white/[0.04] p-4 md:grid-cols-2 md:items-end xl:grid-cols-4">
@@ -456,8 +515,10 @@ export default function ReleaseProjects({
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <button
           type="button"
-          onClick={() => setShowForm(true)}
-          className="min-h-44 rounded-xl border border-dashed border-[var(--brand-accent,#FFD84D)]/45 bg-white/[0.03] p-5 text-left transition hover:border-[var(--brand-accent,#FFD84D)] hover:bg-white/[0.06]"
+          onClick={openCreateForm}
+          disabled={createDisabled}
+          title={createDisabledReason || undefined}
+          className="min-h-44 rounded-xl border border-dashed border-[var(--brand-accent,#FFD84D)]/45 bg-white/[0.03] p-5 text-left transition hover:border-[var(--brand-accent,#FFD84D)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:border-[var(--brand-accent,#FFD84D)]/45 disabled:hover:bg-white/[0.03]"
         >
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--brand-accent,#FFD84D)] text-xl font-semibold text-[var(--brand-accent-foreground,#0F172A)]">+</span>
           <span className="mt-4 block text-lg font-semibold text-white">Create New Release</span>

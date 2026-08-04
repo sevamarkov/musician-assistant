@@ -1,7 +1,9 @@
-import { ReleaseProject } from "@/types/release"
+import type { ReleaseProject } from "../types/release.ts"
 
 export const RELEASE_AUDIO_BUCKET = "release-audio"
 export const MAX_RELEASE_AUDIO_BYTES = 100 * 1024 * 1024
+export const BETA_RELEASE_PROJECT_LIMIT_MESSAGE_PREFIX =
+  "Beta access currently includes one release project per month."
 
 export const RELEASE_SELECT_COLUMNS = [
   "id",
@@ -87,4 +89,84 @@ export function formatFileSize(bytes: number | null): string {
 
 export function getAudioUploadStatus(release: Pick<ReleaseProject, "audio_storage_path">): string {
   return release.audio_storage_path ? "Audio uploaded" : "Audio missing"
+}
+
+export type ArtistUserRole = "beta_tester" | "admin" | "normal_user"
+
+export type BetaReleaseProjectAllowance = {
+  isLimited: boolean
+  usedThisMonth: boolean
+  statusText: string
+  disabledReason: string
+  nextProjectDateLabel: string
+}
+
+export function getUtcMonthStart(date = new Date()): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
+}
+
+export function getNextUtcMonthStart(date = new Date()): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1))
+}
+
+export function formatUtcMonthDay(date: Date): string {
+  return new Intl.DateTimeFormat("en", {
+    timeZone: "UTC",
+    month: "long",
+    day: "numeric",
+  }).format(date)
+}
+
+export function getBetaReleaseProjectLimitMessage(date = new Date()): string {
+  return `${BETA_RELEASE_PROJECT_LIMIT_MESSAGE_PREFIX} Your next project opens on ${formatUtcMonthDay(getNextUtcMonthStart(date))}.`
+}
+
+export function getBetaReleaseProjectAllowance(
+  userRole: ArtistUserRole | string | null | undefined,
+  releases: Pick<ReleaseProject, "created_at">[],
+  now = new Date(),
+): BetaReleaseProjectAllowance | null {
+  if (userRole !== "beta_tester") return null
+
+  const monthStart = getUtcMonthStart(now).getTime()
+  const usedThisMonth = releases.some((release) => {
+    if (!release.created_at) return false
+
+    const createdAt = Date.parse(release.created_at)
+    return Number.isFinite(createdAt) && createdAt >= monthStart
+  })
+  const disabledReason = usedThisMonth ? getBetaReleaseProjectLimitMessage(now) : ""
+
+  return {
+    isLimited: true,
+    usedThisMonth,
+    statusText: usedThisMonth
+      ? "1 of 1 release project used this month"
+      : "1 release project available this month",
+    disabledReason,
+    nextProjectDateLabel: formatUtcMonthDay(getNextUtcMonthStart(now)),
+  }
+}
+
+export function mapReleaseInsertError(error: { code?: string | null; message?: string | null } | null | undefined, now = new Date()): string | null {
+  if (!error) return null
+
+  const message = error.message?.toLowerCase() ?? ""
+  const looksLikeBetaLimit =
+    (
+      error.code === "P0001" &&
+      message.includes("release") &&
+      (message.includes("month") || message.includes("limit") || message.includes("beta"))
+    ) ||
+    (
+      message.includes("beta") &&
+      message.includes("release") &&
+      message.includes("month")
+    ) ||
+    (
+      message.includes("release project") &&
+      message.includes("limit")
+    )
+
+  return looksLikeBetaLimit ? getBetaReleaseProjectLimitMessage(now) : null
 }
