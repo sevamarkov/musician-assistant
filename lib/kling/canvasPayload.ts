@@ -1,5 +1,4 @@
 export type KlingCanvasSourceType = "album_art" | "artist_photo" | "release_banner"
-
 export type BuildKlingCanvasPayloadInput = {
   imageUrl: string
   motionDirection: string
@@ -23,6 +22,8 @@ export type KlingCanvasPayload = {
   cfg_scale: number
   image: string
 }
+
+export type KlingCanvasTextPayload = Omit<KlingCanvasPayload, "image">
 
 export function buildKlingCanvasPayload({
   imageUrl,
@@ -55,6 +56,31 @@ export function buildKlingCanvasPayload({
     // TODO: Confirm whether Kling expects "image", "image_url", or a file token for image-to-video requests.
     image: trimmedImageUrl,
     // TODO: Add a no-audio field only if the current Kling image-to-video API officially supports one.
+  }
+}
+
+export function buildKlingCanvasTextPayload(motionDirection: string): KlingCanvasTextPayload {
+  const trimmedMotionDirection = motionDirection.trim()
+
+  if (!trimmedMotionDirection) {
+    throw new Error("Missing motion direction.")
+  }
+
+  return {
+    model_name: KLING_CANVAS_MODEL,
+    prompt: [
+      "Create a vertical visual designed as a smooth looping Spotify Canvas.",
+      "The final frame should closely resemble the opening composition so replay feels continuous.",
+      "Use one continuous scene with smooth, cyclical motion and no cuts.",
+      "Avoid captions, logos, text overlays, chaotic camera movement, irreversible transformations, and unrelated new subjects.",
+      "",
+      "Creative direction:",
+      trimmedMotionDirection,
+    ].join("\n"),
+    mode: "std",
+    duration: KLING_CANVAS_DURATION,
+    aspect_ratio: "9:16",
+    cfg_scale: KLING_CANVAS_CFG_SCALE,
   }
 }
 

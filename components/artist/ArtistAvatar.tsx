@@ -18,6 +18,8 @@ export default function ArtistAvatar({
   const sharedStyle = {
     width: size,
     height: size,
+    aspectRatio: "1 / 1",
+    flexShrink: 0,
     borderRadius: "50%",
     border: "1px solid #ddd",
     overflow: "hidden" as const,

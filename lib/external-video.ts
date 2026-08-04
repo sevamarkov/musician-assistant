@@ -1,6 +1,7 @@
 import "server-only"
 
 const MAX_EXTERNAL_VIDEO_BYTES = 100 * 1024 * 1024
+const EXTERNAL_VIDEO_DOWNLOAD_TIMEOUT_MS = 120_000
 
 export async function downloadExternalMp4(sourceUrl: string): Promise<Buffer> {
   const url = new URL(sourceUrl)
@@ -8,7 +9,7 @@ export async function downloadExternalMp4(sourceUrl: string): Promise<Buffer> {
 
   const response = await fetch(url, {
     redirect: "follow",
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(EXTERNAL_VIDEO_DOWNLOAD_TIMEOUT_MS),
   })
 
   if (!response.ok || !response.url.startsWith("https://")) {

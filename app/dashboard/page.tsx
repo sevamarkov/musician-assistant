@@ -327,6 +327,11 @@ export default function DashboardPage() {
   if (!profile) return null
 
   const genres = normalizeGenres(profile.genres)
+  const releaseProjectsUnlocked =
+    assessmentCompleted &&
+    colorsCompleted &&
+    Boolean(selectedLogoId) &&
+    biographyCompleted
   const themeStyle = {
     "--brand-primary": selectedPalette?.colors[0] ?? "#00F5FF",
     "--brand-secondary": selectedPalette?.colors[1] ?? "#6C63FF",
@@ -468,6 +473,7 @@ export default function DashboardPage() {
               <ReleaseProjects
                 userId={profile.user_id}
                 artistId={profile.id ?? null}
+                locked={!releaseProjectsUnlocked}
                 releases={releases}
                 loading={releasesLoading}
                 errorMessage={releasesError}

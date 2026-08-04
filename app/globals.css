@@ -24,3 +24,47 @@ body {
   color: var(--foreground);
   font-family: var(--font-work-sans), Arial, Helvetica, sans-serif;
 }
+
+a[href],
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+summary,
+select:not(:disabled),
+input[type="file"]:not(:disabled),
+input[type="date"]:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+label:has(input[type="checkbox"]:not(:disabled)),
+label:has(input[type="radio"]:not(:disabled)) {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled,
+input:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@keyframes canvas-generation-colors {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.canvas-generation-placeholder {
+  background:
+    radial-gradient(circle at 25% 20%, color-mix(in srgb, var(--release-accent) 30%, transparent), transparent 48%),
+    linear-gradient(135deg, #09111f, color-mix(in srgb, var(--release-primary) 48%, #111827), color-mix(in srgb, var(--release-secondary) 42%, #0f172a), #09111f);
+  background-size: 220% 220%;
+  animation: canvas-generation-colors 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-generation-placeholder {
+    animation: none;
+  }
+}

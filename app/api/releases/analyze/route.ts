@@ -38,7 +38,7 @@ type JobRow = {
   id: string
   release_id: string
   task_id: string
-  status: "uploading" | "processing" | "completed" | "failed"
+  status: "uploading" | "processing" | "cyanite_received" | "normalizing" | "normalized" | "completed" | "failed"
   error_message: string | null
   cyanite_library_track_id: string | null
   attempt_count: number
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
   if (!releaseId) return NextResponse.json({ success: false, error: "Missing releaseId." }, { status: 400 })
 
   let job = await loadOwnedJob(releaseId, auth.userId)
-  if (job?.status === "processing" && job.cyanite_library_track_id) {
+  if (job && ["processing", "cyanite_received", "normalizing", "normalized"].includes(job.status) && job.cyanite_library_track_id) {
     try {
       await refreshAndPersistCyaniteAnalysis(job.cyanite_library_track_id)
       job = await loadOwnedJob(releaseId, auth.userId)
@@ -114,10 +114,10 @@ export async function POST(request: NextRequest) {
 
   const existingAnalysis = await supabaseAdmin
     .from("track_analysis")
-    .select("id, cyanite_library_track_id, raw_analysis")
+    .select("id, cyanite_library_track_id, normalization_version")
     .eq("release_id", releaseId)
     .maybeSingle()
-  if (existingAnalysis.data?.cyanite_library_track_id && existingAnalysis.data.raw_analysis) {
+  if (existingAnalysis.data?.cyanite_library_track_id && existingAnalysis.data.normalization_version) {
     const now = new Date().toISOString()
     const { data: completedTask } = await supabaseAdmin
       .from("release_tasks")

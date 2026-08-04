@@ -37,11 +37,19 @@ import {
   Video,
 } from "lucide-react"
 import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { RELEASE_AUDIO_BUCKET, formatReleaseDate } from "@/lib/releases"
+import { RELEASE_AUDIO_BUCKET } from "@/lib/releases"
 import { supabase } from "@/lib/supabase"
 import { getImageExtension, validateImageUpload } from "@/lib/uploads"
+import {
+  InstrumentPresenceGroup,
+  countInstrumentPresence,
+  limitInstrumentPresenceGroups,
+  normalizeInstrumentPresenceForPresentation,
+  normalizeTrackAnalysisForPresentation,
+} from "@/lib/track-analysis-normalization"
 import { CyaniteAnalysisJob, ReleaseProject, ReleaseTask } from "@/types/release"
 import { Json, TrackAnalysis } from "@/types/track-analysis"
+import { calculateCanvasCropRegion, CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, clampCanvasCrop } from "@/lib/canvas-crop"
 
 type ReleaseWorkspaceProps = {
   initialRelease: ReleaseProject
@@ -50,9 +58,29 @@ type ReleaseWorkspaceProps = {
 
 const FALLBACK_COLORS = ["#00F5FF", "#6C63FF", "#FFD84D"]
 const RELEASE_TASK_SELECT_COLUMNS = "id, release_id, user_id, title, description, task_type, status, due_date, completed_at, sort_order, task_code, milestone_number, milestone_name, priority, depends_on_task_code, content_pool_type, icon_name, user_input, ai_output, generation_attempt_log, created_at, updated_at"
+const LEGACY_USER_TRACK_ANALYSIS_COLUMNS = "id, release_id, bpm, musical_key, genre_tags, advanced_genre_tags, subgenre_tags, advanced_subgenre_tags, mood_tags, mood_advanced_tags, energy_level, valence, arousal, voice_presence_profile, predominant_voice_gender, character_tags, movement_tags, musical_era_tag, transformer_caption, instrument_tags, instrument_presence, playlist_matches, lyrics_raw, lyrics_formatted, lyrics_status, lyrics_error, lyrics_extracted_at, created_at, updated_at"
+const USER_TRACK_ANALYSIS_COLUMNS = `${LEGACY_USER_TRACK_ANALYSIS_COLUMNS}, playlist_matching_status, playlist_matching_attempt_count, playlist_matching_requested_at, playlist_matching_completed_at, playlist_matching_next_retry_at, playlist_matching_error_code, playlist_matching_error_message`
 const TASK_ICON_CLASS = "h-4 w-4"
 const COMPLETED_TASK_ICON = <CircleCheck className={TASK_ICON_CLASS} aria-hidden="true" />
 const DEFAULT_TASK_ICON = <ClipboardList className={TASK_ICON_CLASS} aria-hidden="true" />
+
+function isMissingPlaylistMatchingState(error: { code?: string; message?: string } | null) {
+  return error?.code === "42703" || Boolean(error?.message?.includes("playlist_matching_status"))
+}
+
+function withLegacyPlaylistMatchingState(data: Record<string, unknown>): TrackAnalysis {
+  const hasStoredMatches = data.playlist_matches !== null && data.playlist_matches !== undefined
+  return {
+    ...data,
+    playlist_matching_status: hasStoredMatches ? "completed" : "unavailable",
+    playlist_matching_attempt_count: 0,
+    playlist_matching_requested_at: null,
+    playlist_matching_completed_at: hasStoredMatches && typeof data.updated_at === "string" ? data.updated_at : null,
+    playlist_matching_next_retry_at: null,
+    playlist_matching_error_code: null,
+    playlist_matching_error_message: null,
+  } as TrackAnalysis
+}
 const TASK_ICON_MAP: Record<string, ReactNode> = {
   AudioLines: <AudioLines className={TASK_ICON_CLASS} aria-hidden="true" />,
   Brush: <Brush className={TASK_ICON_CLASS} aria-hidden="true" />,
@@ -117,9 +145,6 @@ const BANNER_CHIPS = [
   "Urban / Street Style",
   "Abstract",
   "Photorealistic",
-  "Leave space for text",
-  "Text must be integrated in banner environment",
-  "include Spotify & other streaming platform logos",
   "No text, visual only",
 ]
 const SPOTIFY_CANVAS_PROMPT_GROUPS = [
@@ -339,6 +364,7 @@ type SpotifyCanvasMotionIdea = {
 type SpotifyCanvasCropPlan = {
   focusX: number
   focusY: number
+  zoom: number
   reason: string
   preserve: string[]
 }
@@ -473,6 +499,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [trackAnalysisSaving, setTrackAnalysisSaving] = useState(false)
   const [lyricsRetrying, setLyricsRetrying] = useState(false)
   const [trackAnalysisMessage, setTrackAnalysisMessage] = useState("")
+  const [playlistMatchingRetrying, setPlaylistMatchingRetrying] = useState(false)
+  const playlistRecoveryRequestedRef = useRef<string | null>(null)
   const [cyaniteJob, setCyaniteJob] = useState<CyaniteAnalysisJob | null>(null)
   const [cyaniteJobLoading, setCyaniteJobLoading] = useState(false)
   const [reviewAnalysisTask, setReviewAnalysisTask] = useState<ReleaseTask | null>(null)
@@ -483,6 +511,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [trackStoryTask, setTrackStoryTask] = useState<ReleaseTask | null>(null)
   const [trackStorySaving, setTrackStorySaving] = useState(false)
   const [trackStoryRefining, setTrackStoryRefining] = useState(false)
+  const trackStoryRefiningRef = useRef(false)
   const [trackStoryError, setTrackStoryError] = useState("")
   const [trackStoryMessage, setTrackStoryMessage] = useState("")
   const [songDescriptionModalOpen, setSongDescriptionModalOpen] = useState(false)
@@ -521,6 +550,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   const [spotifyCanvasSaving, setSpotifyCanvasSaving] = useState(false)
   const [spotifyCanvasError, setSpotifyCanvasError] = useState("")
   const [spotifyCanvasMessage, setSpotifyCanvasMessage] = useState("")
+  const [distributorGuideTask, setDistributorGuideTask] = useState<ReleaseTask | null>(null)
   const [socialIdeasModalOpen, setSocialIdeasModalOpen] = useState(false)
   const [socialIdeasTask, setSocialIdeasTask] = useState<ReleaseTask | null>(null)
   const [socialIdeasSaving, setSocialIdeasSaving] = useState(false)
@@ -778,11 +808,21 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return null
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("track_analysis")
-      .select("*")
+      .select(USER_TRACK_ANALYSIS_COLUMNS)
       .eq("release_id", release.id)
       .maybeSingle()
+
+    if (isMissingPlaylistMatchingState(error)) {
+      const legacyResult = await supabase
+        .from("track_analysis")
+        .select(LEGACY_USER_TRACK_ANALYSIS_COLUMNS)
+        .eq("release_id", release.id)
+        .maybeSingle()
+      data = legacyResult.data ? withLegacyPlaylistMatchingState(legacyResult.data) : null
+      error = legacyResult.error
+    }
 
     setTrackAnalysisLoading(false)
 
@@ -791,9 +831,49 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return null
     }
 
-    const nextAnalysis = (data as TrackAnalysis | null) ?? null
+    const nextAnalysis = data
+      ? normalizeTrackAnalysisForPresentation(data as TrackAnalysis)
+      : null
     setTrackAnalysis(nextAnalysis)
+    if (
+      nextAnalysis?.playlist_matching_status === "not_requested" &&
+      playlistRecoveryRequestedRef.current !== release.id
+    ) {
+      playlistRecoveryRequestedRef.current = release.id
+      void recoverPlaylistMatches(false)
+    }
     return nextAnalysis
+  }
+
+  async function recoverPlaylistMatches(explicitRetry: boolean) {
+    setPlaylistMatchingRetrying(true)
+    setTrackAnalysis((current) => current ? { ...current, playlist_matching_status: "processing" } : current)
+
+    const response = await fetch("/api/releases/playlist-matches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ releaseId: release.id, retry: explicitRetry }),
+    })
+    const result = await response.json().catch(() => null)
+    setPlaylistMatchingRetrying(false)
+
+    if (!response.ok || !result?.success) {
+      setTrackAnalysis((current) => current ? {
+        ...current,
+        playlist_matching_status: "retryable_failure",
+        playlist_matching_error_message: result?.error ?? "Playlist matching is temporarily unavailable.",
+      } : current)
+      return
+    }
+
+    setTrackAnalysis((current) => current ? {
+      ...current,
+      playlist_matches: result.playlistMatches ?? null,
+      playlist_matching_status: result.status,
+      playlist_matching_attempt_count: result.attemptCount,
+      playlist_matching_error_code: result.errorCode ?? null,
+      playlist_matching_error_message: result.errorMessage ?? null,
+    } : current)
   }
 
   useEffect(() => {
@@ -824,7 +904,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   }, [loadCyaniteJob])
 
   useEffect(() => {
-    if (cyaniteJob?.status !== "uploading" && cyaniteJob?.status !== "processing") return
+    if (!cyaniteJob || !["uploading", "processing", "cyanite_received", "normalizing", "normalized"].includes(cyaniteJob.status)) return
     const interval = window.setInterval(async () => {
       const job = await loadCyaniteJob()
       if (job?.status === "completed") {
@@ -902,7 +982,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
   }
 
   const startTrackAnalysis = async (task: ReleaseTask) => {
-    if (!release.audio_storage_path || cyaniteJobLoading || cyaniteJob?.status === "uploading" || cyaniteJob?.status === "processing") return
+    if (!release.audio_storage_path || cyaniteJobLoading || (cyaniteJob && ["uploading", "processing", "cyanite_received", "normalizing", "normalized"].includes(cyaniteJob.status))) return
 
     setCyaniteJobLoading(true)
     setTaskMessage("")
@@ -927,6 +1007,40 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setTaskMessage(result.alreadyComplete ? "Track analysis is already available." : "Analysis started. This can take a few minutes.")
   }
 
+  const toggleManualTaskStatus = async (task: ReleaseTask) => {
+    if (task.task_type === "automatic" || task.task_type === "triggered") return false
+
+    setTaskMessage("")
+    setUpdatingTaskId(task.id)
+
+    const nextCompleted = task.status !== "completed"
+    const { data, error } = await supabase
+      .from("release_tasks")
+      .update({
+        status: nextCompleted ? "completed" : "pending",
+        completed_at: nextCompleted ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", task.id)
+      .eq("user_id", release.user_id)
+      .select(RELEASE_TASK_SELECT_COLUMNS)
+      .single()
+
+    setUpdatingTaskId(null)
+
+    if (error || !data) {
+      setTaskMessage(`Could not update task: ${error?.message ?? "No task returned."}`)
+      return false
+    }
+
+    const updatedTask = data as unknown as ReleaseTask
+    setTasks((currentTasks) => currentTasks.map((currentTask) => (
+      currentTask.id === task.id ? updatedTask : currentTask
+    )))
+    setDistributorGuideTask((currentTask) => currentTask?.id === task.id ? updatedTask : currentTask)
+    return true
+  }
+
   const handleTaskToggle = async (task: ReleaseTask) => {
     if (isRetrieveTrackDataTask(task)) {
       setTaskMessage("Use Start Analysis inside the Track Data task. Analysis never starts from the checkbox or task card.")
@@ -937,6 +1051,11 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       setSocialIdeasError("")
       setSocialIdeasMessage("")
       setSocialIdeasModalOpen(true)
+      return
+    }
+
+    if (isSubmitToDistributorTask(task)) {
+      setDistributorGuideTask(task)
       return
     }
 
@@ -1017,32 +1136,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return
     }
 
-    setTaskMessage("")
-    setUpdatingTaskId(task.id)
-
-    const nextCompleted = task.status !== "completed"
-    const { data, error } = await supabase
-      .from("release_tasks")
-      .update({
-        status: nextCompleted ? "completed" : "pending",
-        completed_at: nextCompleted ? new Date().toISOString() : null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", task.id)
-      .eq("user_id", release.user_id)
-      .select(RELEASE_TASK_SELECT_COLUMNS)
-      .single()
-
-    setUpdatingTaskId(null)
-
-    if (error || !data) {
-      setTaskMessage(`Could not update task: ${error?.message ?? "No task returned."}`)
-      return
-    }
-
-    setTasks((currentTasks) => currentTasks.map((currentTask) => (
-      currentTask.id === task.id ? (data as unknown as ReleaseTask) : currentTask
-    )))
+    await toggleManualTaskStatus(task)
   }
 
   const openAudienceProfileTask = async (task: ReleaseTask) => {
@@ -1154,7 +1248,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("track_analysis")
       .upsert(
         {
@@ -1177,8 +1271,18 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
         },
         { onConflict: "release_id" }
       )
-      .select("*")
+      .select(USER_TRACK_ANALYSIS_COLUMNS)
       .single()
+
+    if (isMissingPlaylistMatchingState(error)) {
+      const legacyResult = await supabase
+        .from("track_analysis")
+        .select(LEGACY_USER_TRACK_ANALYSIS_COLUMNS)
+        .eq("release_id", release.id)
+        .single()
+      data = legacyResult.data ? withLegacyPlaylistMatchingState(legacyResult.data) : null
+      error = legacyResult.error
+    }
 
     setTrackAnalysisSaving(false)
 
@@ -1187,7 +1291,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return
     }
 
-    setTrackAnalysis(data as TrackAnalysis)
+    setTrackAnalysis(normalizeTrackAnalysisForPresentation(data as TrackAnalysis))
     setTrackAnalysisMessage("Song analysis saved.")
   }
 
@@ -1214,7 +1318,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       return
     }
 
-    setTrackAnalysis(result.trackAnalysis as TrackAnalysis)
+    setTrackAnalysis(normalizeTrackAnalysisForPresentation(result.trackAnalysis as TrackAnalysis))
     setTrackAnalysisMessage(result.lyricsError ? `Lyrics retry finished with an issue: ${result.lyricsError}` : "Lyrics extraction updated.")
   }
 
@@ -1253,34 +1357,42 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
     setAnalysisModalOpen(false)
   }
 
-  const refineTrackStory = async (rawText: string): Promise<string | null> => {
-    if (!trackStoryTask) return null
+  const refineTrackStory = async (rawText: string, selectedChips: string[]): Promise<string | null> => {
+    if (!trackStoryTask || trackStoryRefiningRef.current) return null
 
+    trackStoryRefiningRef.current = true
     setTrackStoryRefining(true)
     setTrackStoryError("")
     setTrackStoryMessage("")
 
-    const response = await fetch("/api/releases/track-story/refine", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        taskId: trackStoryTask.id,
-        rawText,
-      }),
-    })
-    const result = await response.json().catch(() => null)
+    try {
+      const response = await fetch("/api/releases/track-story/refine", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          taskId: trackStoryTask.id,
+          rawText,
+          selectedChips,
+        }),
+      })
+      const result = await response.json().catch(() => null)
 
-    setTrackStoryRefining(false)
+      if (!response.ok || !result?.success || typeof result.refinedStory !== "string") {
+        setTrackStoryError(result?.error ?? "Could not refine Track Story.")
+        return null
+      }
 
-    if (!response.ok || !result?.success || typeof result.refinedStory !== "string") {
-      setTrackStoryError(result?.error ?? "Could not refine track story.")
+      setTrackStoryMessage("Track Story refined.")
+      return result.refinedStory
+    } catch {
+      setTrackStoryError("Could not refine Track Story. Please try again.")
       return null
+    } finally {
+      trackStoryRefiningRef.current = false
+      setTrackStoryRefining(false)
     }
-
-    setTrackStoryMessage("Track story refined.")
-    return result.refinedStory
   }
 
   const saveTrackStory = async (userInput: string, aiOutput: string): Promise<ReleaseTask | null> => {
@@ -1876,7 +1988,12 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       }
     }
 
-    setBannersMessage(`Generated ${result.options.length} banner option${result.options.length === 1 ? "" : "s"}.`)
+    const referenceFallback = selectedChips.includes("Use album art as inspiration") && result.referenceApplied === false
+    setBannersMessage(
+      referenceFallback
+        ? `Generated ${result.options.length} banner option${result.options.length === 1 ? "" : "s"} using the release palette and visual context; the album-art reference was unavailable.`
+        : `Generated ${result.options.length} banner option${result.options.length === 1 ? "" : "s"}.`
+    )
     return {
       options: result.options as BannerOption[],
       attemptsRemaining: typeof result.attemptsRemaining === "number" ? result.attemptsRemaining : null,
@@ -2351,6 +2468,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
       )}
       <ReleaseBanner
         release={release}
+        showSongAnalysis={tasks.some((task) => isReviewSongAnalysisTask(task) && task.status === "completed")}
+        showVisuals={tasks.some((task) => task.task_code === ALBUM_ART_TASK_CODE && task.status === "completed")}
         datePickerOpen={datePickerOpen}
         saving={saving}
         errorMessage={errorMessage}
@@ -2376,6 +2495,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
 
       <div className="mx-auto w-full max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
         <ReleaseTimeline
+          releaseId={release.id}
           tasks={tasks}
           loading={tasksLoading}
           errorMessage={tasksError}
@@ -2386,6 +2506,7 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           cyaniteJobLoading={cyaniteJobLoading}
           onStartAnalysis={startTrackAnalysis}
           onTaskToggle={handleTaskToggle}
+          onTaskCheckboxToggle={toggleManualTaskStatus}
         />
       </div>
 
@@ -2399,6 +2520,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           errorMessage={trackAnalysisError}
           onClose={() => setAnalysisSummaryModalOpen(false)}
           onReload={loadTrackAnalysis}
+          onRetryPlaylistMatching={() => recoverPlaylistMatches(true)}
+          playlistMatchingRetrying={playlistMatchingRetrying}
         />
       )}
 
@@ -2409,6 +2532,23 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
           artworkUrl={releaseArtworkUrl}
           releaseBannerUrl={releaseBannerUrl}
           onClose={() => setVisualsModalOpen(false)}
+        />
+      )}
+
+      {distributorGuideTask && (
+        <DistributorGuideModal
+          task={distributorGuideTask}
+          updating={updatingTaskId === distributorGuideTask.id}
+          onMarkComplete={async () => {
+            if (distributorGuideTask.status === "completed") {
+              setDistributorGuideTask(null)
+              return
+            }
+
+            const completed = await toggleManualTaskStatus(distributorGuideTask)
+            if (completed) setDistributorGuideTask(null)
+          }}
+          onClose={() => setDistributorGuideTask(null)}
         />
       )}
 
@@ -2426,6 +2566,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
             setReviewAnalysisTask(null)
           }}
           onReload={loadTrackAnalysis}
+          onRetryPlaylistMatching={() => recoverPlaylistMatches(true)}
+          playlistMatchingRetrying={playlistMatchingRetrying}
           onSave={saveTrackAnalysisEdits}
           onRetryLyrics={retryLyricsExtraction}
           lyricsRetrying={lyricsRetrying}
@@ -2609,6 +2751,8 @@ export default function ReleaseWorkspace({ initialRelease, brandColors }: Releas
 
 function ReleaseBanner({
   release,
+  showSongAnalysis,
+  showVisuals,
   datePickerOpen,
   saving,
   errorMessage,
@@ -2626,6 +2770,8 @@ function ReleaseBanner({
   onOpenVisuals,
 }: {
   release: ReleaseProject
+  showSongAnalysis: boolean
+  showVisuals: boolean
   datePickerOpen: boolean
   saving: boolean
   errorMessage: string
@@ -2643,12 +2789,13 @@ function ReleaseBanner({
   onOpenVisuals: () => void
 }) {
   const hasReleaseDate = Boolean(release.release_date)
+  const calendarDate = formatReleaseCalendarDate(release.release_date)
   const bannerStyle = {
     "--banner-progress": bannerProgress.toString(),
   } as CSSProperties & Record<string, string>
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#070A12]/95 backdrop-blur-xl">
+    <header className="sticky top-11 z-30 border-b border-white/10 bg-[#070A12]/95 backdrop-blur-xl">
       <div
         style={bannerStyle}
         className="release-banner relative left-1/2 right-1/2 -mx-[50vw] w-screen border-y border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/35 via-[color:var(--release-secondary)]/25 to-[color:var(--release-accent)]/30 px-5 shadow-[0_25px_60px_rgba(0,0,0,0.35)] transition-colors duration-500 md:px-8"
@@ -2694,22 +2841,28 @@ function ReleaseBanner({
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-200/80">Release Project</p>
               <h1 className="release-title mt-2 max-w-3xl truncate font-semibold text-white">{release.title}</h1>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={onOpenSongAnalysis}
-                  className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
-                >
-                  Song Analysis
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenVisuals}
-                  className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
-                >
-                  Visuals
-                </button>
-              </div>
+              {(showSongAnalysis || showVisuals) && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {showSongAnalysis && (
+                    <button
+                      type="button"
+                      onClick={onOpenSongAnalysis}
+                      className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
+                    >
+                      Song Analysis
+                    </button>
+                  )}
+                  {showVisuals && (
+                    <button
+                      type="button"
+                      onClick={onOpenVisuals}
+                      className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-slate-950/35 px-3 py-2 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(0,0,0,0.22)] transition hover:border-[var(--release-accent)]/60 hover:bg-slate-950/55 hover:text-[var(--release-accent)]"
+                    >
+                      Visuals
+                    </button>
+                  )}
+                </div>
+              )}
               {audioError && <p className="mt-2 max-w-md text-xs text-red-200">{audioError}</p>}
             </div>
           </div>
@@ -2718,16 +2871,26 @@ function ReleaseBanner({
             <button
               type="button"
               onClick={onToggleDatePicker}
-              className={`group relative flex min-h-28 min-w-32 flex-col items-center justify-center rounded-2xl border border-white/20 bg-slate-950/45 px-5 py-4 text-center shadow-[0_18px_45px_rgba(0,0,0,0.32)] transition hover:-translate-y-0.5 hover:bg-slate-950/65 ${hasReleaseDate ? "" : "release-date-pulse"}`}
+              className={`release-calendar group relative rounded-[1.4rem] border border-white/20 bg-[#0B1222] text-center shadow-[0_10px_24px_rgba(0,0,0,0.24)] transition duration-200 hover:border-[var(--release-accent)]/70 hover:bg-[#0E1729] ${hasReleaseDate ? "" : "release-date-pulse"}`}
               aria-label="Choose release date"
             >
               {!hasReleaseDate && <span className="pointer-events-none absolute inset-[-10px] rounded-[1.35rem] border border-[var(--release-accent)]/35 opacity-80 release-date-ring" />}
-              <span className="relative">
-                <CalendarIcon />
-                {!hasReleaseDate && <span className="absolute left-1/2 top-[54%] -translate-x-1/2 -translate-y-1/2 text-xl font-semibold text-[var(--release-accent)]">?</span>}
-              </span>
-              <span className={`mt-2 text-sm font-semibold ${hasReleaseDate ? "text-white" : "text-[var(--release-accent)]"}`}>
-                {hasReleaseDate ? formatReleaseDate(release.release_date) : "Set the date"}
+              <span className="absolute left-7 top-[-6px] h-5 w-2 rounded-full border border-white/25 bg-slate-300" />
+              <span className="absolute right-7 top-[-6px] h-5 w-2 rounded-full border border-white/25 bg-slate-300" />
+              <span className="relative flex h-full flex-col items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2">
+                <span className="absolute inset-x-0 top-0 h-1.5 bg-[var(--release-accent)]" />
+                {calendarDate ? (
+                  <>
+                    <span className="text-[11px] font-bold uppercase tracking-[0.24em] text-[var(--release-accent)]">{calendarDate.weekday}</span>
+                    <span className="mt-1 text-xl font-black tracking-tight text-white">{calendarDate.monthDay}</span>
+                    <span className="mt-0.5 text-sm font-semibold tracking-[0.18em] text-slate-300">{calendarDate.year}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-3xl font-black text-[var(--release-accent)]">?</span>
+                    <span className="mt-1 text-sm font-bold text-white">Set release date</span>
+                  </>
+                )}
               </span>
               {saving && <span className="mt-1 text-xs text-slate-300">Saving...</span>}
             </button>
@@ -2758,8 +2921,8 @@ function ReleaseBanner({
 
       <style jsx>{`
         .release-banner {
-          padding-top: calc(2rem - (1rem * var(--banner-progress)));
-          padding-bottom: calc(2rem - (1rem * var(--banner-progress)));
+          padding-top: calc(2rem - (2rem * var(--banner-progress)));
+          padding-bottom: calc(2rem - (1.6875rem * var(--banner-progress)));
         }
 
         .release-art {
@@ -2774,10 +2937,17 @@ function ReleaseBanner({
           transition: font-size 160ms linear;
         }
 
+        .release-calendar {
+          width: calc(10rem - (2rem * var(--banner-progress)));
+          height: calc(9rem - (2rem * var(--banner-progress)));
+          padding: calc(1rem - (0.5rem * var(--banner-progress)));
+          transition: width 160ms linear, height 160ms linear, padding 160ms linear, transform 300ms ease, box-shadow 300ms ease;
+        }
+
         @media (min-width: 640px) {
           .release-banner {
-            padding-top: calc(2.5rem - (1.25rem * var(--banner-progress)));
-            padding-bottom: calc(2.5rem - (1.25rem * var(--banner-progress)));
+            padding-top: calc(2.5rem - (2.5rem * var(--banner-progress)));
+            padding-bottom: calc(2.5rem - (2.1875rem * var(--banner-progress)));
           }
 
           .release-art {
@@ -2787,7 +2957,7 @@ function ReleaseBanner({
         }
 
         .release-date-pulse {
-          box-shadow: 0 18px 45px rgba(0, 0, 0, 0.32), 0 0 30px color-mix(in srgb, var(--release-accent) 34%, transparent);
+          box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24), 0 0 0 2px color-mix(in srgb, var(--release-accent) 24%, transparent);
         }
 
         .release-date-ring {
@@ -3068,6 +3238,8 @@ function SongAnalysisSnapshotModal({
   errorMessage,
   onClose,
   onReload,
+  onRetryPlaylistMatching,
+  playlistMatchingRetrying,
 }: {
   releaseTitle: string
   analysis: TrackAnalysis | null
@@ -3077,9 +3249,11 @@ function SongAnalysisSnapshotModal({
   errorMessage: string
   onClose: () => void
   onReload: () => void
+  onRetryPlaylistMatching: () => void
+  playlistMatchingRetrying: boolean
 }) {
   const playlists = getPlaylistMatches(analysis?.playlist_matches).slice(0, 5)
-  const instruments = getInstrumentPresenceRows(analysis?.instrument_presence, false).slice(0, 12)
+  const instrumentGroups = getInstrumentPresenceGroups(analysis?.instrument_presence)
   const coreStats = [
     { label: "BPM", value: analysis?.bpm ? String(analysis.bpm) : "—" },
     { label: "Key", value: analysis?.musical_key || "—" },
@@ -3151,11 +3325,9 @@ function SongAnalysisSnapshotModal({
 
                 <div className="grid gap-5 lg:grid-cols-2">
                   <SnapshotSection title="Instruments">
-                    <div className="flex flex-wrap gap-2">
-                      {instruments.length > 0 ? instruments.map((item) => (
-                        <span key={item.name} className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs text-slate-200">
-                          {humanizeKey(item.name)}: {String(item.value)}
-                        </span>
+                    <div className="space-y-3">
+                      {instrumentGroups.length > 0 ? instrumentGroups.map((group) => (
+                        <InstrumentPresenceGroupView key={group.category} group={group} />
                       )) : (
                         <p className="text-sm text-slate-400">No active instruments detected.</p>
                       )}
@@ -3164,7 +3336,18 @@ function SongAnalysisSnapshotModal({
                   </SnapshotSection>
 
                   <SnapshotSection title="Playlist Matches">
-                    {playlists.length > 0 ? (
+                    {analysis.playlist_matching_status === "processing" || analysis.playlist_matching_status === "not_requested" ? (
+                      <p className="text-sm text-slate-300">Finding playlist matches…</p>
+                    ) : analysis.playlist_matching_status === "no_matches" ? (
+                      <p className="text-sm text-slate-400">No playlist matches found for this track.</p>
+                    ) : analysis.playlist_matching_status === "unavailable" ? (
+                      <p className="text-sm text-slate-400">Playlist matching is unavailable for this track.</p>
+                    ) : analysis.playlist_matching_status === "retryable_failure" ? (
+                      <PlaylistMatchingRetryState
+                        retrying={playlistMatchingRetrying}
+                        onRetry={onRetryPlaylistMatching}
+                      />
+                    ) : playlists.length > 0 ? (
                       <div className="space-y-2">
                         {playlists.map((playlist, index) => (
                           <div key={`${playlist.name}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.035] p-3">
@@ -3174,7 +3357,7 @@ function SongAnalysisSnapshotModal({
                         ))}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400">No playlist matches stored yet.</p>
+                      <p className="text-sm text-slate-400">No playlist matches found for this track.</p>
                     )}
                   </SnapshotSection>
                 </div>
@@ -3219,6 +3402,28 @@ function SnapshotSection({ title, children }: { title: string; children: ReactNo
       <h3 className="text-sm font-semibold uppercase tracking-[0.16em] text-[var(--release-accent)]">{title}</h3>
       <div className="mt-4 space-y-4">{children}</div>
     </section>
+  )
+}
+
+function PlaylistMatchingRetryState({
+  retrying,
+  onRetry,
+}: {
+  retrying: boolean
+  onRetry: () => void
+}) {
+  return (
+    <div className="rounded-xl border border-amber-300/20 bg-amber-400/8 p-4">
+      <p className="text-sm text-amber-50/90">Playlist matching is temporarily unavailable.</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={retrying}
+        className="mt-3 rounded-lg border border-amber-200/35 bg-amber-300/10 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-300/15 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {retrying ? "Trying again…" : "Retry Playlist Matching"}
+      </button>
+    </div>
   )
 }
 
@@ -3268,6 +3473,8 @@ function SongAnalysisModal({
   successMessage,
   onClose,
   onReload,
+  onRetryPlaylistMatching,
+  playlistMatchingRetrying,
   onSave,
   onRetryLyrics,
   lyricsRetrying,
@@ -3283,12 +3490,13 @@ function SongAnalysisModal({
   successMessage: string
   onClose: () => void
   onReload: () => void
+  onRetryPlaylistMatching: () => void
+  playlistMatchingRetrying: boolean
   onSave: (updates: TrackAnalysisEditableValues) => void
   onRetryLyrics: () => void
   onReviewCompleted: () => void
 }) {
   const [form, setForm] = useState(() => buildTrackAnalysisForm(analysis))
-  const [debugOpen, setDebugOpen] = useState(false)
   const [allInstrumentsOpen, setAllInstrumentsOpen] = useState(false)
   const [copiedKey, setCopiedKey] = useState("")
 
@@ -3303,8 +3511,10 @@ function SongAnalysisModal({
   }, [analysis])
 
   const playlists = getPlaylistMatches(analysis?.playlist_matches)
-  const visibleInstruments = getInstrumentPresenceRows(analysis?.instrument_presence, false)
-  const allInstruments = getInstrumentPresenceRows(analysis?.instrument_presence, true)
+  const allInstrumentGroups = getInstrumentPresenceGroups(analysis?.instrument_presence)
+  const visibleInstrumentGroups = limitInstrumentPresenceGroups(allInstrumentGroups, 12)
+  const allInstrumentCount = countInstrumentPresence(allInstrumentGroups)
+  const visibleInstrumentCount = countInstrumentPresence(visibleInstrumentGroups)
 
   const copyText = async (key: string, value: string) => {
     if (!value) return
@@ -3365,7 +3575,7 @@ function SongAnalysisModal({
               <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-5">
                 <h3 className="text-lg font-semibold text-white">No stored analysis yet</h3>
                 <p className="mt-2 text-sm leading-6 text-slate-300">
-                  Retrieve track data first, then this workspace will show editable Cyanite metadata, playlist matches, and debug details.
+                  Retrieve track data first, then this workspace will show the normalized song metadata and playlist matches.
                 </p>
                 <button
                   type="button"
@@ -3409,19 +3619,17 @@ function SongAnalysisModal({
                   <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                     <div className="flex items-center justify-between gap-3">
                       <h4 className="text-sm font-semibold text-white">Instrument Presence</h4>
-                      {allInstruments.length > visibleInstruments.length && (
+                      {allInstrumentCount > visibleInstrumentCount && (
                         <button type="button" onClick={() => setAllInstrumentsOpen((open) => !open)} className="text-xs font-semibold text-[var(--release-accent)]">
-                          {allInstrumentsOpen ? "Show active only" : "Show all"}
+                          {allInstrumentsOpen ? "Show less" : "Show all"}
                         </button>
                       )}
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {(allInstrumentsOpen ? allInstruments : visibleInstruments).map((item) => (
-                        <span key={item.name} className="rounded-full border border-white/12 bg-slate-950/70 px-3 py-1 text-xs text-slate-200">
-                          {humanizeKey(item.name)}: {String(item.value)}
-                        </span>
+                    <div className="mt-3 space-y-3">
+                      {(allInstrumentsOpen ? allInstrumentGroups : visibleInstrumentGroups).map((group) => (
+                        <InstrumentPresenceGroupView key={group.category} group={group} />
                       ))}
-                      {(allInstrumentsOpen ? allInstruments : visibleInstruments).length === 0 && (
+                      {allInstrumentCount === 0 && (
                         <p className="text-sm text-slate-400">No active instruments detected.</p>
                       )}
                     </div>
@@ -3429,9 +3637,22 @@ function SongAnalysisModal({
                 </ModalSection>
 
                 <ModalSection title="Playlist Matches">
-                  {playlists.length === 0 && <p className="text-sm text-slate-400">No playlist matches stored yet.</p>}
-                  <div className="grid gap-3">
-                    {playlists.map((playlist, index) => (
+                  {analysis.playlist_matching_status === "processing" || analysis.playlist_matching_status === "not_requested" ? (
+                    <p className="text-sm text-slate-300">Finding playlist matches…</p>
+                  ) : analysis.playlist_matching_status === "no_matches" ? (
+                    <p className="text-sm text-slate-400">No playlist matches found for this track.</p>
+                  ) : analysis.playlist_matching_status === "unavailable" ? (
+                    <p className="text-sm text-slate-400">Playlist matching is unavailable for this track.</p>
+                  ) : analysis.playlist_matching_status === "retryable_failure" ? (
+                    <PlaylistMatchingRetryState
+                      retrying={playlistMatchingRetrying}
+                      onRetry={onRetryPlaylistMatching}
+                    />
+                  ) : playlists.length === 0 ? (
+                    <p className="text-sm text-slate-400">No playlist matches found for this track.</p>
+                  ) : (
+                    <div className="grid gap-3">
+                      {playlists.map((playlist, index) => (
                       <div key={`${playlist.url}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.035] p-4">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div>
@@ -3450,8 +3671,9 @@ function SongAnalysisModal({
                           )}
                         </div>
                       </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </ModalSection>
 
                 <ModalSection title="Caption">
@@ -3500,21 +3722,6 @@ function SongAnalysisModal({
                   )}
                 </ModalSection>
 
-                <section className="rounded-2xl border border-white/12 bg-slate-950/70">
-                  <button type="button" onClick={() => setDebugOpen((open) => !open)} className="flex w-full items-center justify-between px-5 py-4 text-left">
-                    <span>
-                      <span className="block text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Technical / Debug</span>
-                      <span className="mt-1 block text-lg font-semibold text-white">Segments and raw analysis</span>
-                    </span>
-                    <span className="text-sm text-slate-300">{debugOpen ? "Hide" : "Show"}</span>
-                  </button>
-                  {debugOpen && (
-                    <div className="grid gap-3 border-t border-white/10 p-5 lg:grid-cols-2">
-                      <JsonBlock title="Segments" value={analysis.segments} />
-                      <JsonBlock title="Raw Analysis" value={analysis.raw_analysis} />
-                    </div>
-                  )}
-                </section>
               </div>
             )}
           </div>
@@ -3603,7 +3810,11 @@ function SpotifyCanvasModal({
   const [canvasProgress, setCanvasProgress] = useState<number | null>(null)
   const [generatedCanvasUrl, setGeneratedCanvasUrl] = useState<string | null>(() => initialState.generatedCanvasItems.at(-1)?.previewUrl ?? null)
   const [statusClock, setStatusClock] = useState(() => Date.now())
-  const showKlingPayloadPreview = process.env.NODE_ENV === "development"
+  const canvasStatusPollInFlight = useRef(false)
+  const abandonedCanvasTaskIds = useRef(new Set<string>())
+  // Keep the debug preview implementation available, but do not expose it in the product UI.
+  const showKlingPayloadPreview = false
+  const showKlingDiagnostics = false
   const sourceCards = useMemo(() => buildSpotifyCanvasSourceCards({
     tasks,
     artworkUrl,
@@ -3635,8 +3846,7 @@ function SpotifyCanvasModal({
   const selectedSourceCard = useMemo(() => (
     sourceCards.find((card) => card.sourceType === sourceType) ?? null
   ), [sourceCards, sourceType])
-  const canvasGenerationReady = sourceType !== "text_prompt" &&
-    Boolean(effectiveSelectedAsset.url || effectiveSelectedAsset.storagePath) &&
+  const canvasGenerationReady = (sourceType === "text_prompt" || Boolean(effectiveSelectedAsset.url || effectiveSelectedAsset.storagePath)) &&
     Boolean(motionDirection.trim()) &&
     !canvasGenerating &&
     canvasAttemptsUsed < 5
@@ -3783,10 +3993,22 @@ function SpotifyCanvasModal({
     }
   }, [generatedCanvasItems, selectedGeneratedCanvasTaskId])
 
-  const pollCanvasStatus = useCallback(async (taskId: string) => {
-    const response = await fetch(`/api/release/canvas/status?id=${encodeURIComponent(taskId)}&releaseId=${encodeURIComponent(release.id)}`)
+  const pollCanvasStatusRequest = useCallback(async (taskId: string) => {
+    console.log("[Canvas generation status] Checking Kling task.", { taskId, sourceType })
+    const response = await fetch(`/api/release/canvas/status?id=${encodeURIComponent(taskId)}&releaseId=${encodeURIComponent(release.id)}&sourceType=${encodeURIComponent(sourceType)}`)
     const result = await response.json().catch(() => null)
     const checkedAt = new Date().toISOString()
+
+    if (abandonedCanvasTaskIds.current.has(taskId)) return
+
+    console.log("[Canvas generation status]", {
+      taskId,
+      httpStatus: response.status,
+      status: result?.status ?? null,
+      progress: result?.progress ?? null,
+      videoReady: Boolean(result?.signedUrl || result?.videoUrl),
+      storageError: result?.storageError ?? null,
+    })
 
     if (!response.ok || !result?.success) {
       if (result?.rawResponse) {
@@ -3814,6 +4036,7 @@ function SpotifyCanvasModal({
       return
     }
 
+    setCanvasGenerationError("")
     const nextStatus = typeof result.status === "string" ? result.status : null
     const previousGeneration = currentGeneration?.taskId === taskId ? currentGeneration : null
     const startedAt = previousGeneration?.startedAt ?? checkedAt
@@ -3855,7 +4078,11 @@ function SpotifyCanvasModal({
         : null
 
     if (typeof result.storageError === "string" && result.storageError) {
-      setCanvasGenerationError(`Canvas generated, but temporary storage failed: ${result.storageError}`)
+      console.error("[Kling canvas] Generated video could not be copied to temporary storage.", {
+        taskId,
+        storageError: result.storageError,
+      })
+      setCanvasGenerationError("Canvas generated, but ReleaseBud could not save a permanent copy. Please try generating it again.")
     }
 
     if (isKlingCompletedStatus(nextStatus) && !previewUrl) {
@@ -3922,6 +4149,23 @@ function SpotifyCanvasModal({
     selectedGeneratedCanvasTaskId,
     sourceType,
   ])
+
+  const pollCanvasStatus = useCallback(async (taskId: string) => {
+    if (canvasStatusPollInFlight.current) return
+
+    canvasStatusPollInFlight.current = true
+    try {
+      await pollCanvasStatusRequest(taskId)
+    } catch (error) {
+      console.error("[Canvas generation status] Polling request failed.", {
+        taskId,
+        error,
+      })
+      setCanvasGenerationError("Canvas generation is still pending, but ReleaseBud could not refresh its status. Retrying automatically…")
+    } finally {
+      canvasStatusPollInFlight.current = false
+    }
+  }, [pollCanvasStatusRequest])
 
   const handleGenerateCanvas = async () => {
     if (!canvasGenerationReady) return
@@ -4010,6 +4254,40 @@ function SpotifyCanvasModal({
     if (!taskId) return
 
     await pollCanvasStatus(taskId)
+  }
+
+  const handleStopWaitingForCanvas = async () => {
+    const taskId = canvasTaskId ?? currentGeneration?.taskId
+    if (!taskId) return
+
+    abandonedCanvasTaskIds.current.add(taskId)
+    const stoppedAt = new Date().toISOString()
+    const abandonedGeneration: SpotifyCanvasCurrentGeneration = {
+      ...(currentGeneration ?? {
+        taskId,
+        startedAt: stoppedAt,
+        lastCheckedAt: stoppedAt,
+        lastStatusChangeAt: stoppedAt,
+        rawStatus: null,
+        sourceType,
+        selectedAsset: effectiveSelectedAsset,
+        motionDirection,
+        sourcePreparedPath: null,
+        originalImageDimensions: null,
+        preparedSourceDimensions: null,
+      }),
+      status: "abandoned",
+      lastCheckedAt: stoppedAt,
+      lastStatusChangeAt: stoppedAt,
+    }
+
+    setCanvasGenerating(false)
+    setCanvasTaskId(null)
+    setCanvasProgress(null)
+    setCurrentGeneration(abandonedGeneration)
+    setCanvasGenerationError("")
+    setGenerationMessage("Stopped waiting for the previous Canvas. You can start a new generation.")
+    await onPersist(buildCanvasState({ currentGeneration: abandonedGeneration }))
   }
 
   const handlePreviewKlingPayload = async () => {
@@ -4215,25 +4493,24 @@ function SpotifyCanvasModal({
                       </div>
                     )}
 
-                    {sourceType !== "text_prompt" && canvasCropPlan && effectiveSelectedAsset.url && (
+                    {sourceType !== "text_prompt" && effectiveSelectedAsset.url && (
                       <div className="rounded-xl border border-white/12 bg-white/[0.03] p-4">
-                        <h4 className="text-sm font-semibold text-white">Crop Preview</h4>
-                        <CanvasCropPreview imageUrl={effectiveSelectedAsset.url} cropPlan={canvasCropPlan} />
-                        <p className="mt-3 text-sm leading-6 text-slate-300">{canvasCropPlan.reason}</p>
-                        {canvasCropPlan.preserve.length > 0 && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {canvasCropPlan.preserve.map((item) => (
-                              <span key={item} className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-semibold text-slate-300">
-                                Preserve: {item}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        <h4 className="text-sm font-semibold text-white">Canvas first frame</h4>
+                        <CanvasCropEditor
+                          imageUrl={effectiveSelectedAsset.url}
+                          cropPlan={canvasCropPlan}
+                          onChange={setCanvasCropPlan}
+                        />
+                        <p className="mt-3 text-sm leading-6 text-slate-300">Reposition or zoom the image to remove cropped words and choose exactly what Kling will animate.</p>
+                        <p className="mt-1 text-xs leading-5 text-slate-400">Text left inside the frame may be animated or distorted.</p>
                       </div>
                     )}
 
+                  </div>
+
+                  <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
                     {sourceType === "text_prompt" && (
-                      <div>
+                      <div className="mb-5 border-b border-white/10 pb-5">
                         <h4 className="text-sm font-semibold text-white">Prompt Builder</h4>
                         <div className="mt-3 space-y-4">
                           {SPOTIFY_CANVAS_PROMPT_GROUPS.map((group) => (
@@ -4264,9 +4541,6 @@ function SpotifyCanvasModal({
                         </div>
                       </div>
                     )}
-                  </div>
-
-                  <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.25)]">
                     <h3 className="text-lg font-semibold text-white">Motion Direction</h3>
                     {generatedMotionIdeas.length > 0 && (
                       <div className="mt-4">
@@ -4332,7 +4606,31 @@ function SpotifyCanvasModal({
                   </div>
                   {generationMessage && <p className="mt-3 text-sm font-semibold text-[var(--release-accent)]">{generationMessage}</p>}
                   {canvasGenerationError && <p className="mt-3 text-sm text-red-300">{canvasGenerationError}</p>}
-                  {klingSubmissionDebug ? (
+                  {currentGeneration && canvasGenerating && isLongRunningGeneration(currentGeneration.startedAt, statusClock) && (
+                    <div className="mt-4 rounded-xl border border-amber-300/25 bg-amber-400/10 p-4">
+                      <p className="text-sm font-semibold text-amber-100">This Canvas is taking longer than expected.</p>
+                      <p className="mt-2 text-sm leading-6 text-amber-100/75">
+                        You can keep waiting, check Kling again now, or stop waiting to unlock a new generation. Stopping does not cancel or refund the job already submitted to Kling.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-3">
+                        <button
+                          type="button"
+                          onClick={handleManualRefreshStatus}
+                          className="rounded-lg border border-amber-200/30 px-3 py-2 text-sm font-semibold text-amber-100 transition hover:bg-amber-200/10"
+                        >
+                          Check again
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleStopWaitingForCanvas}
+                          className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+                        >
+                          Stop waiting
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {showKlingDiagnostics && klingSubmissionDebug ? (
                     <details className="mt-4 rounded-xl border border-red-300/20 bg-red-950/20 p-4" open>
                       <summary className="cursor-pointer text-sm font-semibold text-red-100">Kling submission debug</summary>
                       <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-black/35 p-3 text-xs leading-5 text-red-100/85">
@@ -4340,7 +4638,7 @@ function SpotifyCanvasModal({
                       </pre>
                     </details>
                   ) : null}
-                  {currentGeneration && (
+                  {showKlingDiagnostics && currentGeneration && (
                     <div className="mt-4 rounded-xl border border-white/12 bg-white/[0.03] p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                         <h4 className="text-sm font-semibold text-white">Kling generation status</h4>
@@ -4413,11 +4711,25 @@ function SpotifyCanvasModal({
 
                 <div className="rounded-2xl border border-white/12 bg-slate-950/70 p-5">
                   <h3 className="text-lg font-semibold text-white">Generated Canvases</h3>
-                  {generatedCanvasItems.length > 0 ? (
+                  {canvasGenerating || generatedCanvasItems.length > 0 ? (
                     <div className="mt-4 flex flex-wrap justify-center gap-4">
-                      {generatedCanvasItems.map((item, index) => {
+                      {canvasGenerating && (
+                        <div className="w-full max-w-[220px] rounded-2xl border border-[var(--release-accent)]/30 bg-white/[0.03] p-2 shadow-[0_0_35px_color-mix(in_srgb,var(--release-accent)_12%,transparent)]">
+                          <div className="canvas-generation-placeholder relative flex aspect-[9/16] w-full items-center justify-center overflow-hidden rounded-xl">
+                            <div className="absolute left-[12%] top-[18%] h-28 w-28 animate-pulse rounded-full bg-[var(--release-accent)]/20 blur-3xl" />
+                            <div className="absolute bottom-[18%] right-[8%] h-32 w-32 animate-pulse rounded-full bg-[var(--release-secondary)]/25 blur-3xl [animation-delay:700ms]" />
+                            <div className="relative flex flex-col items-center px-5 text-center">
+                              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--release-accent)] shadow-[0_0_18px_var(--release-accent)]" />
+                              <p className="mt-4 text-sm font-semibold text-white">Generation in progress</p>
+                              <p className="mt-2 text-xs leading-5 text-slate-300">Your Canvas will appear here when it is ready.</p>
+                            </div>
+                          </div>
+                          <div className="px-2 py-3 text-center text-xs font-semibold text-slate-400">Creating Canvas…</div>
+                        </div>
+                      )}
+                      {[...generatedCanvasItems].map((item, originalIndex) => ({ item, originalIndex })).reverse().map(({ item, originalIndex }) => {
                         const previewUrl = generatedCanvasPreviewUrls[item.taskId] ?? item.previewUrl
-                        const selected = selectedGeneratedCanvasTaskId === item.taskId || (!selectedGeneratedCanvasTaskId && index === 0)
+                        const selected = selectedGeneratedCanvasTaskId === item.taskId || (!selectedGeneratedCanvasTaskId && originalIndex === 0)
 
                         return (
                           <div
@@ -4452,18 +4764,25 @@ function SpotifyCanvasModal({
                               )}
                             </button>
                             <div className="flex items-center justify-between gap-2 px-2 py-3">
-                              <span className="text-sm font-semibold text-white">Canvas {index + 1}</span>
-                              <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              <span className="text-sm font-semibold text-white">Canvas {originalIndex + 1}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedGeneratedCanvasTaskId(item.taskId)
+                                  if (previewUrl) setGeneratedCanvasUrl(previewUrl)
+                                }}
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition ${
                                 selected
                                   ? "border-[var(--release-accent)]/50 text-[var(--release-accent)]"
-                                  : "border-white/12 text-slate-400"
-                              }`}>
+                                  : "border-white/12 text-slate-400 hover:border-white/30 hover:text-white"
+                              }`}
+                              >
                                 {selected ? "Selected" : "Select"}
-                              </span>
+                              </button>
                             </div>
                             {item.storagePath ? (
                               <a
-                                href={buildCanvasDownloadUrl(release.id, item.storagePath, `${release.slug || release.title}-canvas-${index + 1}.mp4`)}
+                                href={buildCanvasDownloadUrl(release.id, item.storagePath, `${release.slug || release.title}-canvas-${originalIndex + 1}.mp4`)}
                                 className="mx-2 mb-2 inline-flex w-[calc(100%-1rem)] justify-center rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
                               >
                                 Download
@@ -4514,34 +4833,106 @@ function SpotifyCanvasModal({
   )
 }
 
-function CanvasCropPreview({
+function CanvasCropEditor({
   imageUrl,
   cropPlan,
+  onChange,
 }: {
   imageUrl: string
-  cropPlan: SpotifyCanvasCropPlan
+  cropPlan: SpotifyCanvasCropPlan | null
+  onChange: (cropPlan: SpotifyCanvasCropPlan) => void
 }) {
   const [dimensions, setDimensions] = useState<SpotifyCanvasImageDimensions | null>(null)
+  const dragRef = useRef<{ x: number; y: number; crop: SpotifyCanvasCropPlan } | null>(null)
+  const normalizedCrop = clampCanvasCrop(cropPlan)
+  const effectiveCrop: SpotifyCanvasCropPlan = {
+    ...normalizedCrop,
+    reason: cropPlan?.reason ?? "Centered crop. Adjust it to choose the exact first frame.",
+    preserve: cropPlan?.preserve ?? [],
+  }
+
+  const updateCrop = (next: Partial<SpotifyCanvasCropPlan>) => {
+    const clamped = clampCanvasCrop({ ...effectiveCrop, ...next })
+    onChange({ ...effectiveCrop, ...clamped })
+  }
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || !dimensions) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const region = calculateCanvasCropRegion({ width: dimensions.width, height: dimensions.height, crop: dragRef.current.crop })
+    const scale = bounds.width / region.width
+    const availableX = dimensions.width - region.width
+    const availableY = dimensions.height - region.height
+    const deltaX = event.clientX - dragRef.current.x
+    const deltaY = event.clientY - dragRef.current.y
+    updateCrop({
+      focusX: availableX > 0 ? dragRef.current.crop.focusX - deltaX / (scale * availableX) : 0.5,
+      focusY: availableY > 0 ? dragRef.current.crop.focusY - deltaY / (scale * availableY) : 0.5,
+    })
+  }
+
+  const region = dimensions
+    ? calculateCanvasCropRegion({ width: dimensions.width, height: dimensions.height, crop: effectiveCrop })
+    : null
+  const imageStyle = region && dimensions
+    ? {
+        width: `${(dimensions.width / region.width) * 100}%`,
+        height: `${(dimensions.height / region.height) * 100}%`,
+        left: `${(-region.left / region.width) * 100}%`,
+        top: `${(-region.top / region.height) * 100}%`,
+      }
+    : undefined
 
   return (
-    <div className="relative mt-3 overflow-hidden rounded-xl border border-white/12 bg-black">
-      <img
-        src={imageUrl}
-        alt="Canvas crop preview"
-        onLoad={(event) => {
-          setDimensions({
-            width: event.currentTarget.naturalWidth,
-            height: event.currentTarget.naturalHeight,
-          })
-        }}
-        className="block w-full"
-      />
-      <div className="pointer-events-none absolute inset-0 bg-black/45" />
+    <div className="mt-3">
       <div
-        className="pointer-events-none absolute border-2 border-[var(--release-accent)] shadow-[0_0_0_999px_rgba(0,0,0,0.42),0_0_28px_color-mix(in_srgb,var(--release-accent)_42%,transparent)]"
-        style={getCanvasCropOverlayStyle(cropPlan, dimensions)}
+        className="relative aspect-[9/16] w-full touch-none overflow-hidden rounded-xl border border-[var(--release-accent)]/45 bg-black outline-none focus-visible:ring-2 focus-visible:ring-[var(--release-accent)]"
+        role="application"
+        tabIndex={0}
+        aria-label="Canvas crop editor. Drag the image to reposition it."
+        onPointerDown={(event) => {
+          if (!dimensions) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          dragRef.current = { x: event.clientX, y: event.clientY, crop: effectiveCrop }
+        }}
+        onPointerMove={handlePointerMove}
+        onPointerUp={() => { dragRef.current = null }}
+        onPointerCancel={() => { dragRef.current = null }}
       >
-        <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-slate-950 bg-[var(--release-accent)] shadow-lg" />
+        <img
+          src={imageUrl}
+          alt="Editable Canvas first frame"
+          onLoad={(event) => {
+            setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
+            if (!cropPlan) onChange({ ...effectiveCrop })
+          }}
+          className="absolute max-w-none select-none"
+          draggable={false}
+          style={imageStyle}
+        />
+        <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/20" />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <label className="flex min-w-52 flex-1 items-center gap-3 text-xs font-semibold text-slate-300">
+          Zoom
+          <input
+            type="range"
+            min={CANVAS_MIN_ZOOM}
+            max={CANVAS_MAX_ZOOM}
+            step="0.05"
+            value={effectiveCrop.zoom}
+            onChange={(event) => updateCrop({ zoom: Number(event.target.value) })}
+            className="accent-[var(--release-accent)]"
+          />
+          <span className="w-9 text-right text-slate-400">{effectiveCrop.zoom.toFixed(2)}×</span>
+        </label>
+        <button
+          type="button"
+          onClick={() => onChange({ focusX: 0.5, focusY: 0.5, zoom: 1, reason: "Centered crop.", preserve: [] })}
+          className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.06]"
+        >
+          Reset crop
+        </button>
       </div>
     </div>
   )
@@ -5743,7 +6134,7 @@ function TrackStoryModal({
   errorMessage: string
   successMessage: string
   onClose: () => void
-  onRefine: (rawText: string) => Promise<string | null>
+  onRefine: (rawText: string, selectedChips: string[]) => Promise<string | null>
   onSave: (userInput: string, aiOutput: string) => Promise<ReleaseTask | null>
   onComplete: (userInput: string, aiOutput: string) => void
 }) {
@@ -5772,7 +6163,7 @@ function TrackStoryModal({
   }
 
   const handleRefine = async () => {
-    const refinedStory = await onRefine(userInput)
+    const refinedStory = await onRefine(userInput, selectedPrompts)
 
     if (refinedStory) {
       setAiOutput(refinedStory)
@@ -6770,6 +7161,112 @@ function ModalSection({ title, children }: { title: ReactNode; children: ReactNo
   )
 }
 
+function DistributorGuideModal({
+  task,
+  updating,
+  onMarkComplete,
+  onClose,
+}: {
+  task: ReleaseTask
+  updating: boolean
+  onMarkComplete: () => Promise<void>
+  onClose: () => void
+}) {
+  const completed = task.status === "completed"
+  const distributors = [
+    { name: "TuneCore", url: "https://www.tunecore.com/pricing", note: "Annual unlimited plans and pay-per-release options." },
+    { name: "CD Baby", url: "https://cdbaby.com/music-distribution/", note: "One-time pricing per single or album." },
+    { name: "Ditto Music", url: "https://dittomusic.com/en/pricing", note: "Annual distribution plans for independent artists and labels." },
+    { name: "LANDR", url: "https://www.landr.com/digital-distribution", note: "Distribution alongside mastering and collaboration tools." },
+  ]
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/82 backdrop-blur-md">
+      <div className="flex min-h-screen items-stretch justify-center p-0 sm:p-4 lg:p-8">
+        <section className="flex h-screen w-full max-w-4xl flex-col overflow-hidden border-white/12 bg-[#090D18] shadow-[0_30px_90px_rgba(0,0,0,0.55)] sm:h-[min(92vh,900px)] sm:rounded-2xl sm:border">
+          <header className="flex items-start justify-between gap-4 border-b border-white/10 bg-gradient-to-r from-[color:var(--release-primary)]/20 via-slate-950 to-[color:var(--release-accent)]/16 px-5 py-5 sm:px-6">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--release-accent)]">Release Task</p>
+              <h2 className="mt-1 text-2xl font-semibold text-white">Submit to Distributor</h2>
+            </div>
+            <button type="button" onClick={onClose} className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08] hover:text-white">
+              Close
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+            <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5">
+              <h3 className="text-lg font-semibold text-white">What does a music distributor do?</h3>
+              <p className="mt-3 text-sm leading-6 text-slate-300">
+                A digital music distributor delivers your audio, artwork, release metadata, and identifiers to services such as Spotify, Apple Music, YouTube Music, Amazon Music, Deezer, and TIDAL. It also collects the recording royalties those services report and makes them available through your distributor account.
+              </p>
+              <p className="mt-3 text-sm leading-6 text-slate-400">
+                Upload early enough for store review, artist-profile matching, and playlist pitching. Distribution is separate from music publishing administration and performing-rights registration.
+              </p>
+            </section>
+
+            <section className="overflow-hidden rounded-2xl border border-[var(--release-accent)]/35 bg-[linear-gradient(135deg,color-mix(in_srgb,var(--release-primary)_26%,#020617),color-mix(in_srgb,var(--release-secondary)_20%,#020617),#020617)] p-6 shadow-[0_22px_60px_color-mix(in_srgb,var(--release-accent)_12%,transparent)]">
+              <span className="rounded-full border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--release-accent)]">ReleaseBud recommendation</span>
+              <h3 className="mt-4 text-2xl font-semibold text-white">DistroKid</h3>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-200">
+                Our straightforward pick for independent artists who want simple setup, unlimited song and album uploads, broad store coverage, royalty splits, and useful release tools for one annual subscription.
+              </p>
+              <div className="mt-5 rounded-xl border border-white/12 bg-black/20 p-4">
+                <p className="text-lg font-semibold text-white">Get 7% off with this referral link</p>
+                <p className="mt-2 text-sm leading-6 text-slate-300">
+                  Based on the current $24.99 Musician plan, the discounted first-year price is approximately <span className="font-semibold text-white">$23.24 for unlimited releases</span>. Taxes, currency conversion, eligibility, renewal pricing, and optional extras may change the final amount.
+                </p>
+              </div>
+              <a
+                href="https://distrokid.com/vip/seven/3945190"
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-[var(--release-accent)] px-6 py-4 text-base font-bold text-slate-950 shadow-[0_14px_35px_color-mix(in_srgb,var(--release-accent)_25%,transparent)] transition hover:brightness-110 sm:w-auto"
+              >
+                Sign Up with DistroKid — Save 7%
+              </a>
+              <p className="mt-3 text-xs leading-5 text-slate-500">Referral disclosure: ReleaseBud may receive a benefit if you sign up through this link.</p>
+            </section>
+
+            <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5">
+              <h3 className="text-lg font-semibold text-white">Other distributors to compare</h3>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {distributors.map((distributor) => (
+                  <a
+                    key={distributor.name}
+                    href={distributor.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-xl border border-white/12 bg-white/[0.035] p-4 transition hover:border-white/25 hover:bg-white/[0.06]"
+                  >
+                    <span className="text-sm font-semibold text-white">{distributor.name} ↗</span>
+                    <p className="mt-2 text-xs leading-5 text-slate-400">{distributor.note}</p>
+                  </a>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          <footer className="flex flex-col gap-3 border-t border-white/10 bg-slate-950/85 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-xs text-slate-400">Compare current fees and terms before choosing a distributor.</p>
+            <div className="flex gap-3">
+              <button type="button" onClick={onClose} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.06]">Close</button>
+              <button
+                type="button"
+                onClick={onMarkComplete}
+                disabled={updating}
+                className="rounded-lg border border-emerald-300/35 bg-emerald-400/10 px-4 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {updating ? "Updating…" : completed ? "Completed" : "Mark Complete"}
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
+  )
+}
+
 function StatusPanel({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "error" | "success" }) {
   const toneClass = tone === "error"
     ? "border-red-400/30 bg-red-500/10 text-red-200"
@@ -6893,18 +7390,8 @@ function CopyableTextarea({
   )
 }
 
-function JsonBlock({ title, value }: { title: string; value: Json | null }) {
-  return (
-    <div className="min-w-0 rounded-xl border border-white/10 bg-black/25 p-4">
-      <h4 className="text-sm font-semibold text-white">{title}</h4>
-      <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-slate-300">
-        {value ? JSON.stringify(value, null, 2) : "No data stored."}
-      </pre>
-    </div>
-  )
-}
-
 function ReleaseTimeline({
+  releaseId,
   tasks,
   loading,
   errorMessage,
@@ -6915,7 +7402,9 @@ function ReleaseTimeline({
   cyaniteJobLoading,
   onStartAnalysis,
   onTaskToggle,
+  onTaskCheckboxToggle,
 }: {
+  releaseId: string
   tasks: ReleaseTask[]
   loading: boolean
   errorMessage: string
@@ -6926,6 +7415,7 @@ function ReleaseTimeline({
   cyaniteJobLoading: boolean
   onStartAnalysis: (task: ReleaseTask) => void
   onTaskToggle: (task: ReleaseTask) => void
+  onTaskCheckboxToggle: (task: ReleaseTask) => void
 }) {
   const timelineItems = useMemo(() => buildTimelineItems(tasks), [tasks])
   const taskByCode = useMemo(() => buildTaskCodeMap(tasks), [tasks])
@@ -6939,7 +7429,17 @@ function ReleaseTimeline({
   const nextAvailableTaskRowRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    if (loading || errorMessage || hasAutoScrolledRef.current || !nextAvailableTaskRowKey) return
+    if (loading || errorMessage || hasAutoScrolledRef.current) return
+
+    const showFromTopKey = `release-project-show-top:${releaseId}`
+    if (sessionStorage.getItem(showFromTopKey) === "true") {
+      sessionStorage.removeItem(showFromTopKey)
+      hasAutoScrolledRef.current = true
+      window.scrollTo({ top: 0, behavior: "auto" })
+      return
+    }
+
+    if (!nextAvailableTaskRowKey) return
 
     hasAutoScrolledRef.current = true
     const timer = window.setTimeout(() => {
@@ -6951,7 +7451,7 @@ function ReleaseTimeline({
     }, 180)
 
     return () => window.clearTimeout(timer)
-  }, [errorMessage, loading, nextAvailableTaskRowKey])
+  }, [errorMessage, loading, nextAvailableTaskRowKey, releaseId])
 
   return (
     <section className="relative mx-auto mt-10 min-h-[760px] max-w-5xl pb-16">
@@ -7008,6 +7508,7 @@ function ReleaseTimeline({
                     cyaniteJobLoading={cyaniteJobLoading}
                     onStartAnalysis={onStartAnalysis}
                     onTaskToggle={onTaskToggle}
+                    onTaskCheckboxToggle={onTaskCheckboxToggle}
                   />
                 </div>
               )
@@ -7030,6 +7531,7 @@ function TimelineTaskRow({
   cyaniteJobLoading,
   onStartAnalysis,
   onTaskToggle,
+  onTaskCheckboxToggle,
 }: {
   item: Extract<TimelineItem, { type: "task-row" }>
   taskByCode: Map<string, ReleaseTask>
@@ -7041,6 +7543,7 @@ function TimelineTaskRow({
   cyaniteJobLoading: boolean
   onStartAnalysis: (task: ReleaseTask) => void
   onTaskToggle: (task: ReleaseTask) => void
+  onTaskCheckboxToggle: (task: ReleaseTask) => void
 }) {
   const { leftTask, rightTask, leftDate, rightDate } = item
   const leftDependency = leftTask ? getTaskDependencyState(leftTask, taskByCode) : null
@@ -7065,6 +7568,7 @@ function TimelineTaskRow({
             cyaniteJobLoading={cyaniteJobLoading}
             onStartAnalysis={() => onStartAnalysis(leftTask)}
             onToggle={() => onTaskToggle(leftTask)}
+            onCheckboxToggle={() => onTaskCheckboxToggle(leftTask)}
           />
         )}
       </div>
@@ -7090,6 +7594,7 @@ function TimelineTaskRow({
             cyaniteJobLoading={cyaniteJobLoading}
             onStartAnalysis={() => onStartAnalysis(rightTask)}
             onToggle={() => onTaskToggle(rightTask)}
+            onCheckboxToggle={() => onTaskCheckboxToggle(rightTask)}
           />
         )}
       </div>
@@ -7111,6 +7616,7 @@ function TimelineTaskRow({
               cyaniteJobLoading={cyaniteJobLoading}
               onStartAnalysis={() => onStartAnalysis(leftTask)}
               onToggle={() => onTaskToggle(leftTask)}
+              onCheckboxToggle={() => onTaskCheckboxToggle(leftTask)}
             />
           </>
         )}
@@ -7130,6 +7636,7 @@ function TimelineTaskRow({
               cyaniteJobLoading={cyaniteJobLoading}
               onStartAnalysis={() => onStartAnalysis(rightTask)}
               onToggle={() => onTaskToggle(rightTask)}
+              onCheckboxToggle={() => onTaskCheckboxToggle(rightTask)}
             />
           </>
         )}
@@ -7234,6 +7741,11 @@ function isSpotifyCanvasTask(task: ReleaseTask): boolean {
   )
 }
 
+function isSubmitToDistributorTask(task: ReleaseTask): boolean {
+  const text = `${task.task_code ?? ""} ${task.title}`.toLowerCase().replace(/[_-]+/g, " ")
+  return text.includes("distributor") && (text.includes("submit") || text.includes("distribution"))
+}
+
 function isSocialContentIdeasTask(task: ReleaseTask): boolean {
   const normalizedTitle = task.title.toLowerCase()
 
@@ -7263,6 +7775,7 @@ function isSocialContentCreationTask(task: ReleaseTask): boolean {
     isAlbumArtTask(task) ||
     isBannersTask(task) ||
     isSpotifyCanvasTask(task) ||
+    isSubmitToDistributorTask(task) ||
     isReviewSongAnalysisTask(task)
   ) {
     return false
@@ -7810,6 +8323,7 @@ function ReleaseTaskCard({
   cyaniteJobLoading,
   onStartAnalysis,
   onToggle,
+  onCheckboxToggle,
 }: {
   task: ReleaseTask
   displayTitle?: string | null
@@ -7823,6 +8337,7 @@ function ReleaseTaskCard({
   cyaniteJobLoading: boolean
   onStartAnalysis: () => void
   onToggle: () => void
+  onCheckboxToggle: () => void
 }) {
   const completed = task.status === "completed"
   const automatic = task.task_type === "automatic"
@@ -7833,7 +8348,10 @@ function ReleaseTaskCard({
   const title = displayTitle?.trim() || task.title
   const description = displayDescription === undefined ? task.description : displayDescription
   const trackDataTask = isRetrieveTrackDataTask(task)
-  const analysisRunning = trackDataTask && (cyaniteJobLoading || cyaniteJob?.status === "uploading" || cyaniteJob?.status === "processing")
+  const analysisRunning = trackDataTask && (
+    cyaniteJobLoading ||
+    Boolean(cyaniteJob && ["uploading", "processing", "cyanite_received", "normalizing", "normalized"].includes(cyaniteJob.status))
+  )
   const analysisFailed = trackDataTask && cyaniteJob?.status === "failed"
   const analysisComplete = trackDataTask && completed
   const canStartAnalysis = trackDataTask && audioAvailable && !completed && !analysisRunning && cyaniteJob?.status !== "completed"
@@ -7844,7 +8362,7 @@ function ReleaseTaskCard({
       tabIndex={updating || locked ? -1 : 0}
       onClick={onToggle}
       onKeyDown={(event) => {
-        if ((event.key === "Enter" || event.key === " ") && !updating && !locked) onToggle()
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ") && !updating && !locked) onToggle()
       }}
       aria-disabled={updating || locked}
       className={`w-full rounded-xl border p-4 text-left shadow-[0_16px_42px_rgba(0,0,0,0.28)] transition ${updating || locked ? "cursor-default" : "cursor-pointer"} ${
@@ -7856,15 +8374,37 @@ function ReleaseTaskCard({
       } ${lockedByDependency ? "opacity-55 grayscale cursor-not-allowed hover:border-white/12" : ""} ${clickable && !updating ? "hover:-translate-y-0.5" : ""}`}
     >
       <div className="flex items-start gap-3">
-        <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs ${
-          completed
-            ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200"
-            : lockedByDependency
-              ? "border-white/15 bg-white/[0.02] text-slate-600"
-              : "border-white/25 bg-white/[0.03] text-slate-400"
-        }`}>
-          {completed ? "✓" : ""}
-        </span>
+        {isSubmitToDistributorTask(task) ? (
+          <button
+            type="button"
+            aria-label={completed ? "Mark Submit to Distributor as not done" : "Mark Submit to Distributor complete"}
+            aria-pressed={completed}
+            disabled={updating || lockedByDependency}
+            onClick={(event) => {
+              event.stopPropagation()
+              onCheckboxToggle()
+            }}
+            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs transition ${
+              completed
+                ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200"
+                : lockedByDependency
+                  ? "border-white/15 bg-white/[0.02] text-slate-600"
+                  : "border-white/25 bg-white/[0.03] text-slate-400 hover:border-[var(--release-accent)] hover:text-white"
+            }`}
+          >
+            {completed ? "✓" : ""}
+          </button>
+        ) : (
+          <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs ${
+            completed
+              ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200"
+              : lockedByDependency
+                ? "border-white/15 bg-white/[0.02] text-slate-600"
+                : "border-white/25 bg-white/[0.03] text-slate-400"
+          }`}>
+            {completed ? "✓" : ""}
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
@@ -7904,7 +8444,15 @@ function ReleaseTaskCard({
                   {analysisRunning && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   {analysisRunning ? "Analysis running" : analysisFailed ? "Retry Analysis" : analysisComplete ? "Analysis complete" : "Start Analysis"}
                 </button>
-                {analysisRunning && <span className="text-xs text-slate-400">Waiting for Cyanite…</span>}
+                {analysisRunning && (
+                  <span className="text-xs text-slate-400">
+                    {cyaniteJob?.status === "processing" || cyaniteJob?.status === "uploading"
+                      ? "Waiting for Cyanite…"
+                      : cyaniteJob?.status === "normalized"
+                        ? "Finalizing Track Data…"
+                        : "Normalizing Track Data…"}
+                  </span>
+                )}
                 {!audioAvailable && !completed && <span className="text-xs text-slate-400">Upload an MP3 to enable analysis.</span>}
               </div>
               {analysisFailed && (
@@ -7946,15 +8494,17 @@ function PauseIcon() {
   )
 }
 
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-12 w-12 text-[var(--release-accent)]" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M7 2v4" />
-      <path d="M17 2v4" />
-      <path d="M4 9h16" />
-      <path d="M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
-    </svg>
-  )
+function formatReleaseCalendarDate(value: string | null): { weekday: string; monthDay: string; year: string } | null {
+  if (!value) return null
+
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return null
+
+  return {
+    weekday: new Intl.DateTimeFormat("en", { weekday: "long" }).format(date),
+    monthDay: new Intl.DateTimeFormat("en", { month: "short", day: "2-digit" }).format(date),
+    year: new Intl.DateTimeFormat("en", { year: "numeric" }).format(date),
+  }
 }
 
 type TimelineItem =
@@ -8537,6 +9087,7 @@ function parseSpotifyCanvasCropPlan(value: unknown): SpotifyCanvasCropPlan | nul
   if (!isRecord(value)) return null
   const focusX = parseUnitNumber(value.focusX)
   const focusY = parseUnitNumber(value.focusY)
+  const zoom = clampCanvasCrop({ zoom: value.zoom }).zoom
   const reason = typeof value.reason === "string" ? value.reason.trim() : ""
   const preserve = Array.isArray(value.preserve)
     ? value.preserve.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 5)
@@ -8547,6 +9098,7 @@ function parseSpotifyCanvasCropPlan(value: unknown): SpotifyCanvasCropPlan | nul
   return {
     focusX,
     focusY,
+    zoom,
     reason,
     preserve,
   }
@@ -8620,7 +9172,7 @@ function getFallbackLoopStyle(id: SpotifyCanvasMotionIdea["id"]): SpotifyCanvasM
 function isKlingFailureStatus(value: unknown): boolean {
   if (typeof value !== "string") return false
 
-  return ["failed", "fail", "failure", "error", "rejected"].includes(value.toLowerCase())
+  return ["failed", "fail", "failure", "error", "rejected", "abandoned", "cancelled", "canceled"].includes(value.toLowerCase())
 }
 
 function isKlingCompletedStatus(value: unknown): boolean {
@@ -8663,7 +9215,7 @@ function formatStatusTimestamp(value: string | null): string {
 
 function isLongRunningGeneration(startedAt: string, now: number): boolean {
   const timestamp = new Date(startedAt).getTime()
-  return Number.isFinite(timestamp) && now - timestamp > 8 * 60 * 1000
+  return Number.isFinite(timestamp) && now - timestamp > 3 * 60 * 1000
 }
 
 function getKlingRawStatusSummary(value: unknown): string {
@@ -8749,49 +9301,6 @@ function prepareSpotifyCanvasPreservationState(state: SpotifyCanvasState): { sta
   }
 }
 
-function getCanvasCropOverlayStyle(
-  cropPlan: SpotifyCanvasCropPlan,
-  dimensions: SpotifyCanvasImageDimensions | null
-): CSSProperties {
-  const targetAspect = 9 / 16
-  const focusX = Math.min(1, Math.max(0, cropPlan.focusX))
-  const focusY = Math.min(1, Math.max(0, cropPlan.focusY))
-
-  if (!dimensions) {
-    return {
-      aspectRatio: "9 / 16",
-      height: "100%",
-      left: `${focusX * 100}%`,
-      top: `${focusY * 100}%`,
-      transform: `translate(${-(focusX * 100)}%, ${-(focusY * 100)}%)`,
-    }
-  }
-
-  const sourceAspect = dimensions.width / dimensions.height
-
-  if (sourceAspect > targetAspect) {
-    const widthPercent = (targetAspect / sourceAspect) * 100
-    const leftPercent = (100 - widthPercent) * focusX
-
-    return {
-      left: `${leftPercent}%`,
-      top: 0,
-      width: `${widthPercent}%`,
-      height: "100%",
-    }
-  }
-
-  const heightPercent = (sourceAspect / targetAspect) * 100
-  const topPercent = (100 - heightPercent) * focusY
-
-  return {
-    left: 0,
-    top: `${topPercent}%`,
-    width: "100%",
-    height: `${heightPercent}%`,
-  }
-}
-
 function getGenerationAttemptsRemaining(value: unknown): number {
   if (!Array.isArray(value)) return 5
 
@@ -8837,7 +9346,14 @@ function parseNullableNumber(value: string): number | null {
 function getPlaylistMatches(value: Json | null | undefined): PlaylistMatch[] {
   if (!isRecord(value)) return []
 
-  const playlists = value.playlists
+  const legacyMatching = isRecord(value.data) && isRecord(value.data.playlistMatching)
+    ? value.data.playlistMatching
+    : null
+  const playlists = Array.isArray(value.playlists)
+    ? value.playlists
+    : legacyMatching && Array.isArray(legacyMatching.edges)
+      ? legacyMatching.edges.flatMap((edge) => isRecord(edge) && isRecord(edge.node) ? [edge.node] : [])
+      : null
   if (!Array.isArray(playlists)) return []
 
   return playlists.flatMap((playlist) => {
@@ -8888,35 +9404,25 @@ function getFirstNumberValue(record: Record<string, unknown>, keys: string[]): n
   return null
 }
 
-function getInstrumentPresenceRows(value: Json | null | undefined, includeAbsent: boolean): { name: string; value: Json }[] {
-  if (!isRecord(value)) return []
-
-  return Object.entries(value)
-    .filter(([, itemValue]) => includeAbsent || !isAbsentInstrumentValue(itemValue))
-    .map(([name, itemValue]) => ({ name, value: itemValue as Json }))
+function getInstrumentPresenceGroups(value: Json | null | undefined): InstrumentPresenceGroup[] {
+  return normalizeInstrumentPresenceForPresentation(value)?.groups ?? []
 }
 
-function isAbsentInstrumentValue(value: unknown): boolean {
-  if (typeof value === "string") {
-    return value.toLowerCase() === "absent" || value.toLowerCase() === "none"
-  }
-
-  if (typeof value === "boolean") {
-    return !value
-  }
-
-  if (typeof value === "number") {
-    return value <= 0
-  }
-
-  return value === null || value === undefined
-}
-
-function humanizeKey(value: string): string {
-  return value
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase())
+function InstrumentPresenceGroupView({ group }: { group: InstrumentPresenceGroup }) {
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+      <span className="w-24 shrink-0 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--release-accent)]">
+        {group.label}
+      </span>
+      <div className="flex flex-wrap gap-2">
+        {group.instruments.map((instrument) => (
+          <span key={instrument} className="rounded-full border border-white/12 bg-slate-950/70 px-3 py-1 text-xs text-slate-200">
+            {instrument}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

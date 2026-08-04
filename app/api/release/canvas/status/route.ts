@@ -7,6 +7,7 @@ export const runtime = "nodejs"
 
 const KLING_API_BASE_URL = "https://api-singapore.klingai.com"
 const KLING_IMAGE_TO_VIDEO_ENDPOINT = "/v1/videos/image2video"
+const KLING_TEXT_TO_VIDEO_ENDPOINT = "/v1/videos/text2video"
 const RELEASE_CANVAS_BUCKET = "release-canvas"
 
 type KlingRawResponse = Record<string, unknown> | unknown[] | string | null
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
 
   const taskId = request.nextUrl.searchParams.get("id")?.trim() ?? ""
   const releaseId = request.nextUrl.searchParams.get("releaseId")?.trim() ?? ""
+  const sourceType = request.nextUrl.searchParams.get("sourceType")?.trim() ?? ""
 
   if (!taskId) {
     return NextResponse.json(
@@ -90,7 +92,8 @@ export async function GET(request: NextRequest) {
     }
 
     const token = await createKlingJwt(accessKey, secretKey)
-    const response = await fetch(`${KLING_API_BASE_URL}${KLING_IMAGE_TO_VIDEO_ENDPOINT}/${encodeURIComponent(taskId)}`, {
+    const endpoint = sourceType === "text_prompt" ? KLING_TEXT_TO_VIDEO_ENDPOINT : KLING_IMAGE_TO_VIDEO_ENDPOINT
+    const response = await fetch(`${KLING_API_BASE_URL}${endpoint}/${encodeURIComponent(taskId)}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,

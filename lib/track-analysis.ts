@@ -5,6 +5,13 @@ import {
   TrackAnalysis,
   TrackAnalysisUpsert,
 } from "@/types/track-analysis"
+import {
+  TRACK_ANALYSIS_NORMALIZATION_VERSION,
+  normalizeInstrumentPresence,
+  normalizeMusicalKey,
+  normalizeMusicLabels,
+  normalizeOptionalMusicLabel,
+} from "@/lib/track-analysis-normalization"
 
 type SupabaseLike = {
   auth: typeof supabase.auth
@@ -113,26 +120,29 @@ export function mapCyaniteAnalysisToTrackAnalysis(
     release_id: releaseId,
     cyanite_library_track_id: cyaniteLibraryTrackId ?? null,
     bpm: toNumberOrNull(analysis.bpmRangeAdjusted),
-    musical_key: toStringOrNull(analysis.keyPrediction?.value),
-    genre_tags: toStringArrayOrNull(analysis.genreTags),
-    advanced_genre_tags: toStringArrayOrNull(analysis.advancedGenreTags),
-    subgenre_tags: toStringArrayOrNull(analysis.subgenreTags),
-    advanced_subgenre_tags: toStringArrayOrNull(analysis.advancedSubgenreTags),
-    mood_tags: toStringArrayOrNull(analysis.moodTags),
-    mood_advanced_tags: toStringArrayOrNull(analysis.moodAdvancedTags),
-    energy_level: toStringOrNull(analysis.energyLevel),
+    musical_key: normalizeMusicalKey(analysis.keyPrediction?.value),
+    genre_tags: normalizeMusicLabels(analysis.genreTags),
+    advanced_genre_tags: normalizeMusicLabels(analysis.advancedGenreTags),
+    subgenre_tags: normalizeMusicLabels(analysis.subgenreTags),
+    advanced_subgenre_tags: normalizeMusicLabels(analysis.advancedSubgenreTags),
+    mood_tags: normalizeMusicLabels(analysis.moodTags),
+    mood_advanced_tags: normalizeMusicLabels(analysis.moodAdvancedTags),
+    energy_level: normalizeOptionalMusicLabel(analysis.energyLevel),
     valence: toNumberOrNull(analysis.valence),
     arousal: toNumberOrNull(analysis.arousal),
-    voice_presence_profile: toStringOrNull(analysis.voicePresenceProfile),
-    predominant_voice_gender: toStringOrNull(analysis.predominantVoiceGender),
-    character_tags: toStringArrayOrNull(analysis.characterTags),
-    movement_tags: toStringArrayOrNull(analysis.movementTags),
-    musical_era_tag: toStringOrNull(analysis.musicalEraTag),
+    voice_presence_profile: normalizeOptionalMusicLabel(analysis.voicePresenceProfile),
+    predominant_voice_gender: normalizeOptionalMusicLabel(analysis.predominantVoiceGender),
+    character_tags: normalizeMusicLabels(analysis.characterTags),
+    movement_tags: normalizeMusicLabels(analysis.movementTags),
+    musical_era_tag: normalizeOptionalMusicLabel(analysis.musicalEraTag),
     transformer_caption: toStringOrNull(analysis.transformerCaption),
-    instrument_tags: toStringArrayOrNull(analysis.advancedInstrumentTagsExtended),
-    instrument_presence: toJsonOrNull(analysis.advancedInstrumentPresenceExtended),
+    instrument_tags: normalizeMusicLabels(analysis.advancedInstrumentTagsExtended),
+    instrument_presence: toJsonOrNull(normalizeInstrumentPresence(analysis.advancedInstrumentPresenceExtended)),
     segments: toJsonOrNull(analysis.segments),
-    raw_analysis: toJsonOrNull(analysis),
+    raw_analysis: null,
+    normalization_version: TRACK_ANALYSIS_NORMALIZATION_VERSION,
+    normalization_source: "deterministic",
+    semantic_highlights: null,
     updated_at: new Date().toISOString(),
   }
 }
@@ -143,15 +153,6 @@ function toStringOrNull(value: unknown): string | null {
 
 function toNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
-}
-
-function toStringArrayOrNull(value: unknown): string[] | null {
-  if (!Array.isArray(value)) {
-    return null
-  }
-
-  const strings = value.filter((item): item is string => typeof item === "string")
-  return strings.length > 0 ? strings : null
 }
 
 function toJsonOrNull(value: unknown): Json | null {

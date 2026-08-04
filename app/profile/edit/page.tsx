@@ -182,8 +182,7 @@ export default function EditProfilePage() {
     }
 
     setProfile((prev) => (prev ? { ...prev, ...payload } : prev))
-    setMessage("Profile updated.")
-    setSaving(false)
+    router.push("/dashboard")
   }
 
   if (loading) {
@@ -219,6 +218,8 @@ export default function EditProfilePage() {
 
           <form onSubmit={handleSaveProfile} className="rounded-[2rem] border border-white/12 bg-slate-950/72 p-4 shadow-[0_40px_110px_rgba(0,0,0,0.55)] backdrop-blur-xl">
             <div className="space-y-5 rounded-[1.5rem] border border-white/10 bg-[#0B1020] p-5 sm:p-7">
+              <ProfileFormActions saving={saving} />
+
               <ProfileSection icon={<Camera className="h-6 w-6" aria-hidden="true" />} title="Artist image" description={uploadingAvatar ? "Uploading avatar..." : "Click the avatar to upload or replace your artist image."}>
                 <div className="flex items-center gap-4">
                   <ArtistAvatar artistName={profile.artist_name} avatarUrl={profile.avatar_url} clickable onClick={handleAvatarClick} disabled={uploadingAvatar} />
@@ -273,14 +274,7 @@ export default function EditProfilePage() {
 
               {message && <p className="rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-300">{message}</p>}
 
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <button type="submit" disabled={saving} className="flex-1 rounded-xl bg-cyan-200 px-5 py-3 text-sm font-bold text-slate-950 shadow-[0_18px_45px_rgba(0,245,255,0.18)] transition hover:scale-[1.01] hover:bg-white disabled:cursor-not-allowed disabled:opacity-60">
-                  {saving ? "Saving..." : "Save Profile"}
-                </button>
-                <Link href="/dashboard" className="inline-flex flex-1 items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-5 py-3 text-sm font-bold text-white transition hover:border-cyan-200/45 hover:bg-white/[0.08]">
-                  Back to Dashboard
-                </Link>
-              </div>
+              <ProfileFormActions saving={saving} />
             </div>
           </form>
         </div>
@@ -290,6 +284,19 @@ export default function EditProfilePage() {
 }
 
 const fieldClass = "w-full rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-200/65"
+
+function ProfileFormActions({ saving }: { saving: boolean }) {
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row">
+      <button type="submit" disabled={saving} className="flex-1 rounded-xl bg-cyan-200 px-5 py-3 text-sm font-bold text-slate-950 shadow-[0_18px_45px_rgba(0,245,255,0.18)] transition hover:scale-[1.01] hover:bg-white disabled:cursor-not-allowed disabled:opacity-60">
+        {saving ? "Saving..." : "Save Profile"}
+      </button>
+      <Link href="/dashboard" className="inline-flex flex-1 items-center justify-center rounded-xl border border-white/15 bg-white/[0.04] px-5 py-3 text-sm font-bold text-white transition hover:border-cyan-200/45 hover:bg-white/[0.08]">
+        Back to Dashboard
+      </Link>
+    </div>
+  )
+}
 
 function ProfileSection({ icon, title, description, children }: { icon: React.ReactNode; title: string; description: string; children: React.ReactNode }) {
   return (

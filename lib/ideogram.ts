@@ -1,4 +1,8 @@
 import "server-only"
+import {
+  buildIdeogramFormData,
+  type IdeogramColorPalette,
+} from "@/lib/ideogram-request"
 
 const IDEOGRAM_GENERATE_URL = "https://api.ideogram.ai/v1/ideogram-v3/generate"
 const GENERATION_TIMEOUT_MS = 45_000
@@ -6,8 +10,15 @@ const GENERATION_TIMEOUT_MS = 45_000
 type GenerateIdeogramImagesInput = {
   apiKey: string
   prompt: string
-  aspectRatio: "1x1" | "4x5" | "9x16"
+  aspectRatio: "1x1" | "4x5" | "9x16" | "16x9"
   count: number
+  styleType?: "AUTO" | "GENERAL" | "REALISTIC" | "DESIGN" | "FICTION"
+  negativePrompt?: string
+  colorPalette?: IdeogramColorPalette
+  styleReferenceImages?: Array<{
+    blob: Blob
+    filename: string
+  }>
 }
 
 type IdeogramImage = {
@@ -15,10 +26,17 @@ type IdeogramImage = {
 }
 
 export class IdeogramGenerationError extends Error {
-  constructor(message: string) {
+  status: number | null
+
+  constructor(message: string, status: number | null = null) {
     super(message)
     this.name = "IdeogramGenerationError"
+    this.status = status
   }
+}
+
+export function isIdeogramReferenceRejection(error: unknown): error is IdeogramGenerationError {
+  return error instanceof IdeogramGenerationError && (error.status === 400 || error.status === 403)
 }
 
 export async function generateIdeogramImages({
@@ -26,14 +44,20 @@ export async function generateIdeogramImages({
   prompt,
   aspectRatio,
   count,
+  styleType,
+  negativePrompt,
+  colorPalette,
+  styleReferenceImages,
 }: GenerateIdeogramImagesInput): Promise<IdeogramImage[]> {
-  const formData = new FormData()
-  formData.append("prompt", prompt)
-  formData.append("rendering_speed", "TURBO")
-  formData.append("aspect_ratio", aspectRatio)
-  formData.append("style_type", "DESIGN")
-  formData.append("num_images", String(count))
-  formData.append("magic_prompt", "AUTO")
+  const formData = buildIdeogramFormData({
+    prompt,
+    aspectRatio,
+    count,
+    styleType,
+    negativePrompt,
+    colorPalette,
+    styleReferenceImages,
+  })
 
   let response: Response
   try {
@@ -55,7 +79,7 @@ export async function generateIdeogramImages({
   const result = await response.json().catch(() => null)
   if (!response.ok) {
     console.error("Ideogram generation request failed", { status: response.status })
-    throw new IdeogramGenerationError("The image provider could not complete this request. Please try again.")
+    throw new IdeogramGenerationError("The image provider could not complete this request. Please try again.", response.status)
   }
 
   const images = Array.isArray(result?.data)

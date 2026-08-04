@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
 import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
+import { buildAlbumArtGenerationInput } from "@/lib/album-art-prompt"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -29,22 +30,21 @@ type ReleaseRow = {
 
 type ArtistRow = {
   artist_name: string | null
-  artist_type: string | null
 }
 
 type ArtistBrandingRow = {
   color_scheme_name?: string | null
   color_scheme_mood?: string | null
   color_scheme_colors?: string[] | string | null
-  selected_logo_id?: string | null
 }
 
-type TextTaskRow = {
-  user_input: string | null
-  ai_output: string | null
+type TrackAnalysisRow = {
+  genre_tags?: unknown
+  subgenre_tags?: unknown
+  mood_tags?: unknown
+  mood_advanced_tags?: unknown
+  energy_level?: unknown
 }
-
-type TrackAnalysisRow = Record<string, unknown>
 
 type GeneratedArtworkOption = {
   storagePath: string
@@ -176,11 +176,11 @@ export async function POST(request: NextRequest) {
     }
 
     const releaseRow = release as ReleaseRow
-    const [{ data: artist }, { data: branding }, { data: trackStory }, { data: songDescription }, { data: trackAnalysis }] = await Promise.all([
+    const [{ data: artist }, { data: branding }, { data: trackAnalysis }] = await Promise.all([
       releaseRow.artist_id
         ? supabaseAdmin
             .from("artists")
-            .select("artist_name, artist_type")
+            .select("artist_name")
             .eq("id", releaseRow.artist_id)
             .eq("user_id", user.id)
             .maybeSingle()
@@ -188,49 +188,35 @@ export async function POST(request: NextRequest) {
       releaseRow.artist_id
         ? supabaseAdmin
             .from("artist_branding")
-            .select("color_scheme_name, color_scheme_mood, color_scheme_colors, selected_logo_id")
+            .select("color_scheme_name, color_scheme_mood, color_scheme_colors")
             .eq("artist_id", releaseRow.artist_id)
             .maybeSingle()
         : Promise.resolve({ data: null }),
       supabaseAdmin
-        .from("release_tasks")
-        .select("user_input, ai_output")
-        .eq("release_id", releaseRow.id)
-        .eq("user_id", user.id)
-        .eq("task_code", "generate_track_story")
-        .maybeSingle(),
-      supabaseAdmin
-        .from("release_tasks")
-        .select("user_input, ai_output")
-        .eq("release_id", releaseRow.id)
-        .eq("user_id", user.id)
-        .eq("task_code", "generate_song_description")
-        .maybeSingle(),
-      supabaseAdmin
         .from("track_analysis")
-        .select("genre_tags, advanced_genre_tags, subgenre_tags, mood_tags, mood_advanced_tags, energy_level, voice_presence_profile, predominant_voice_gender, instrument_tags, transformer_caption")
+        .select("genre_tags, subgenre_tags, mood_tags, mood_advanced_tags, energy_level")
         .eq("release_id", releaseRow.id)
         .maybeSingle(),
     ])
 
-    const generatedPrompt = buildAlbumArtPrompt({
-      release: releaseRow,
-      artist: artist as ArtistRow | null,
-      branding: branding as ArtistBrandingRow | null,
-      trackStory: trackStory as TextTaskRow | null,
-      songDescription: songDescription as TextTaskRow | null,
-      trackAnalysis: trackAnalysis as TrackAnalysisRow | null,
-      promptText,
+    const generationInput = buildAlbumArtGenerationInput({
+      userIdea: promptText,
       selectedChips,
+      artistName: (artist as ArtistRow | null)?.artist_name,
+      releaseTitle: releaseRow.title,
+      branding: branding as ArtistBrandingRow | null,
+      trackAnalysis: trackAnalysis as TrackAnalysisRow | null,
     })
 
     let generatedImages: Array<{ url: string }>
     try {
       generatedImages = await generateIdeogramImages({
         apiKey,
-        prompt: generatedPrompt,
+        prompt: generationInput.prompt,
         aspectRatio: "1x1",
         count: 2,
+        negativePrompt: generationInput.negativePrompt,
+        colorPalette: generationInput.colorPalette,
       })
     } catch (error) {
       const message = error instanceof IdeogramGenerationError
@@ -292,7 +278,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      prompt: generatedPrompt,
+      prompt: generationInput.prompt,
       options,
       attemptsRemaining: Math.max(0, MAX_ATTEMPTS_PER_DAY - nextAttemptLog.length),
     })
@@ -322,127 +308,4 @@ function getRecentAttemptLog(value: unknown, now: Date): { created_at: string }[
     const timestamp = new Date(createdAt).getTime()
     return Number.isFinite(timestamp) && timestamp >= cutoff ? [{ created_at: createdAt }] : []
   })
-}
-
-function buildAlbumArtPrompt({
-  release,
-  artist,
-  branding,
-  trackStory,
-  songDescription,
-  trackAnalysis,
-  promptText,
-  selectedChips,
-}: {
-  release: ReleaseRow
-  artist: ArtistRow | null
-  branding: ArtistBrandingRow | null
-  trackStory: TextTaskRow | null
-  songDescription: TextTaskRow | null
-  trackAnalysis: TrackAnalysisRow | null
-  promptText: string
-  selectedChips: string[]
-}): string {
-  const artistName = artist?.artist_name?.trim()
-  const includeArtistName = selectedChips.includes("Must include artist/band name") && artistName
-  const includeReleaseTitle = selectedChips.includes("Must include release title")
-  const styleChips = selectedChips.filter((chip) => !chip.startsWith("Must include"))
-  const exactTextInstructions = [
-    includeArtistName ? `Render the exact readable artist/band name text: "${artistName}".` : null,
-    includeReleaseTitle ? `Render the exact readable release title text: "${release.title}".` : null,
-  ].filter(Boolean).join(" ")
-  const brandingDirection = buildBrandingDirection(branding)
-
-  return [
-    "Create square album art suitable for streaming platforms.",
-    "Use a polished 1:1 album cover composition, high visual quality, no mockup frame, no UI, no watermarks.",
-    "Prefer a clean cover-art result that could work at 3000x3000 pixels.",
-    exactTextInstructions || "Do not include any readable text or typography.",
-    promptText ? `User artwork idea: ${promptText}.` : null,
-    brandingDirection,
-    styleChips.length ? `Selected visual direction: ${styleChips.join(", ")}.` : null,
-    `Release title: ${release.title}.`,
-    artistName ? `Artist/band: ${artistName}.` : null,
-    `Artist type: ${artist?.artist_type ?? "Unknown"}.`,
-    `Track story: ${firstText(trackStory?.ai_output, trackStory?.user_input)}`,
-    `Song description: ${firstText(songDescription?.user_input, songDescription?.ai_output)}`,
-    `Genre tags: ${stringifyValue(trackAnalysis?.genre_tags)}`,
-    `Advanced genre tags: ${stringifyValue(trackAnalysis?.advanced_genre_tags)}`,
-    `Subgenre tags: ${stringifyValue(trackAnalysis?.subgenre_tags)}`,
-    `Mood tags: ${stringifyValue(trackAnalysis?.mood_tags)}`,
-    `Advanced mood tags: ${stringifyValue(trackAnalysis?.mood_advanced_tags)}`,
-    `Energy: ${stringifyValue(trackAnalysis?.energy_level)}`,
-    `Voice presence: ${stringifyValue(trackAnalysis?.voice_presence_profile)}`,
-    `Voice gender: ${stringifyValue(trackAnalysis?.predominant_voice_gender)}`,
-    `Instruments: ${stringifyValue(trackAnalysis?.instrument_tags)}`,
-    `Analysis caption: ${stringifyValue(trackAnalysis?.transformer_caption)}`,
-    "If text is requested, render exact readable text only. Avoid misspellings, extra letters, placeholder text, and random words.",
-  ].filter(Boolean).join(" ")
-}
-
-function buildBrandingDirection(branding: ArtistBrandingRow | null): string | null {
-  if (!branding) return null
-
-  const paletteName = branding.color_scheme_name?.trim()
-  const paletteMood = branding.color_scheme_mood?.trim()
-  const paletteColors = normalizeValueList(branding.color_scheme_colors)
-  const parts = [
-    paletteName ? `palette name: ${paletteName}` : null,
-    paletteMood ? `palette mood/description: ${paletteMood}` : null,
-    paletteColors.length > 0 ? `selected colors/hex codes: ${paletteColors.join(", ")}` : null,
-    branding.selected_logo_id ? "the artist has a selected logo, so the cover should feel compatible with the existing visual identity" : null,
-  ].filter(Boolean)
-
-  if (parts.length === 0) return null
-
-  return [
-    `Use the artist's existing brand palette as visual inspiration: ${parts.join("; ")}.`,
-    "The artwork may introduce supporting colors and textures, but it should feel consistent with the artist's selected brand identity.",
-    "Do not force exact flat color blocking unless the user specifically asks for it.",
-  ].join(" ")
-}
-
-function firstText(...values: Array<string | null | undefined>): string {
-  return values.find((value) => value && value.trim().length > 0)?.trim() ?? ""
-}
-
-function normalizeValueList(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value
-      .flatMap((item) => normalizeValueList(item))
-      .map((item) => item.trim())
-      .filter(Boolean)
-  }
-
-  if (typeof value !== "string") return []
-
-  const trimmed = value.trim()
-  if (!trimmed) return []
-
-  try {
-    const parsed = JSON.parse(trimmed)
-    if (Array.isArray(parsed)) {
-      return normalizeValueList(parsed)
-    }
-  } catch {
-    // Fall back to comma-separated text.
-  }
-
-  return trimmed
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-function stringifyValue(value: unknown): string {
-  if (value == null) return ""
-  if (typeof value === "string") return value
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
-  if (Array.isArray(value)) return value.map(stringifyValue).filter(Boolean).join(", ")
-
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return ""
-  }
 }

@@ -31,7 +31,17 @@ export type TrackAnalysis = {
   instrument_presence: Json | null
   segments: Json | null
   playlist_matches: Json | null
+  playlist_matching_status: "not_requested" | "processing" | "completed" | "no_matches" | "unavailable" | "retryable_failure"
+  playlist_matching_attempt_count: number
+  playlist_matching_requested_at: string | null
+  playlist_matching_completed_at: string | null
+  playlist_matching_next_retry_at: string | null
+  playlist_matching_error_code: string | null
+  playlist_matching_error_message: string | null
   raw_analysis: Json | null
+  normalization_version: number | null
+  normalization_source: string | null
+  semantic_highlights: Json | null
   lyrics_raw: string | null
   lyrics_formatted: string | null
   lyrics_status: "not_started" | "skipped_no_vocals" | "extracting" | "formatting" | "completed" | "failed" | string | null
@@ -41,8 +51,9 @@ export type TrackAnalysis = {
   updated_at: string | null
 }
 
-export type TrackAnalysisUpsert = Omit<TrackAnalysis, "id" | "created_at" | "updated_at" | "playlist_matches" | "lyrics_raw" | "lyrics_formatted" | "lyrics_status" | "lyrics_error" | "lyrics_extracted_at"> & {
+export type TrackAnalysisUpsert = Omit<TrackAnalysis, "id" | "created_at" | "updated_at" | "playlist_matches" | "playlist_matching_status" | "playlist_matching_attempt_count" | "playlist_matching_requested_at" | "playlist_matching_completed_at" | "playlist_matching_next_retry_at" | "playlist_matching_error_code" | "playlist_matching_error_message" | "lyrics_raw" | "lyrics_formatted" | "lyrics_status" | "lyrics_error" | "lyrics_extracted_at"> & {
   playlist_matches?: Json | null
+  playlist_matching_status?: TrackAnalysis["playlist_matching_status"]
   lyrics_raw?: string | null
   lyrics_formatted?: string | null
   lyrics_status?: TrackAnalysis["lyrics_status"]

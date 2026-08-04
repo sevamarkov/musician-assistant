@@ -3,20 +3,23 @@ import { NextRequest, NextResponse } from "next/server"
 import sharp from "sharp"
 import {
   buildKlingCanvasPayload,
+  buildKlingCanvasTextPayload,
   KlingCanvasSourceType,
 } from "@/lib/kling/canvasPayload"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { calculateCanvasCropRegion, CANVAS_TARGET_HEIGHT, CANVAS_TARGET_WIDTH, clampCanvasCrop } from "@/lib/canvas-crop"
 
 export const runtime = "nodejs"
 
 const KLING_API_BASE_URL = "https://api-singapore.klingai.com"
 const KLING_IMAGE_TO_VIDEO_ENDPOINT = "/v1/videos/image2video"
+const KLING_TEXT_TO_VIDEO_ENDPOINT = "/v1/videos/text2video"
 const RELEASE_ARTWORK_BUCKET = "release-artwork"
 const RELEASE_CANVAS_BUCKET = "release-canvas"
-const VALID_SOURCE_TYPES = ["album_art", "artist_photo", "release_banner"] as const
-const CANVAS_SOURCE_WIDTH = 1080
-const CANVAS_SOURCE_HEIGHT = 1920
+const VALID_SOURCE_TYPES = ["album_art", "artist_photo", "release_banner", "text_prompt"] as const
+const CANVAS_SOURCE_WIDTH = CANVAS_TARGET_WIDTH
+const CANVAS_SOURCE_HEIGHT = CANVAS_TARGET_HEIGHT
 
 type SelectedAsset = {
   type: KlingCanvasSourceType | "none"
@@ -30,6 +33,7 @@ type KlingRawResponse = Record<string, unknown> | unknown[] | string | null
 type CanvasCropPlan = {
   focusX: number
   focusY: number
+  zoom: number
   reason: string
   preserve: string[]
 }
@@ -72,7 +76,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (selectedAsset.type !== sourceType) {
+    if (sourceType !== "text_prompt" && selectedAsset.type !== sourceType) {
       return NextResponse.json(
         { success: false, error: "Selected asset does not match sourceType." },
         { status: 400 }
@@ -135,40 +139,32 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const resolvedSource = await resolveImageSource(selectedAsset, user.id, releaseId)
+    let preparedSource: Awaited<ReturnType<typeof prepareCanvasSourceImage>> | null = null
+    let payload
 
-    if (!resolvedSource) {
-      return NextResponse.json(
-        { success: false, error: "Could not resolve selected image URL." },
-        { status: 400 }
-      )
+    if (sourceType === "text_prompt") {
+      payload = buildKlingCanvasTextPayload(motionDirection)
+    } else {
+      preparedSource = await resolveAndPrepareImageSource({ selectedAsset, userId: user.id, releaseId, canvasCropPlan })
+      payload = buildKlingCanvasPayload({
+        imageUrl: preparedSource.signedUrl,
+        motionDirection,
+        sourceType,
+      })
     }
-
-    const preparedSource = await prepareCanvasSourceImage({
-      sourceUrl: resolvedSource.url,
-      userId: user.id,
-      releaseId,
-      cropPlan: canvasCropPlan,
-    })
-
-    const payload = buildKlingCanvasPayload({
-      imageUrl: preparedSource.signedUrl,
-      motionDirection,
-      sourceType,
-    })
     const token = await createKlingJwt(accessKey, secretKey)
-    const endpointUrl = `${KLING_API_BASE_URL}${KLING_IMAGE_TO_VIDEO_ENDPOINT}`
+    const endpointUrl = `${KLING_API_BASE_URL}${sourceType === "text_prompt" ? KLING_TEXT_TO_VIDEO_ENDPOINT : KLING_IMAGE_TO_VIDEO_ENDPOINT}`
     const payloadKeys = Object.keys(payload)
 
-    console.log("[Kling canvas generate] Submitting image-to-video job.", {
+    console.log("[Kling canvas generate] Submitting video generation job.", {
       endpointUrl,
       releaseId,
       sourceType,
       modelName: payload.model_name,
       payloadKeys,
       payload,
-      sourcePreparedPath: preparedSource.storagePath,
-      originalImageDimensions: preparedSource.originalImageDimensions,
+      sourcePreparedPath: preparedSource?.storagePath ?? null,
+      originalImageDimensions: preparedSource?.originalImageDimensions ?? null,
     })
 
     const response = await fetch(endpointUrl, {
@@ -191,7 +187,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (!response.ok || !taskId) {
-      console.error("[Kling canvas generate] Kling rejected image-to-video job.", {
+      if (preparedSource?.storagePath) {
+        const { error: cleanupError } = await supabaseAdmin.storage
+          .from(RELEASE_CANVAS_BUCKET)
+          .remove([preparedSource.storagePath])
+        if (cleanupError) console.error("[Kling canvas generate] Could not remove rejected prepared source.", cleanupError.message)
+      }
+      const providerError = getKlingSubmissionError(rawResponse)
+      console.error("[Kling canvas generate] Kling rejected video generation job.", {
         endpointUrl,
         status: response.status,
         taskId,
@@ -204,7 +207,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: "Kling did not accept the Canvas generation job.",
+          error: providerError.userMessage,
+          providerErrorCode: providerError.code,
           taskId,
           klingRequestDebug,
           rawResponse,
@@ -222,11 +226,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       taskId,
-      sourcePreparedPath: preparedSource.storagePath,
-      sourcePreparedSignedUrl: preparedSource.signedUrl,
-      originalImageDimensions: preparedSource.originalImageDimensions,
-      preparedSourceDimensions: preparedSource.preparedSourceDimensions,
-      cropPlanUsed: preparedSource.cropPlanUsed,
+      sourcePreparedPath: preparedSource?.storagePath ?? null,
+      sourcePreparedSignedUrl: preparedSource?.signedUrl ?? null,
+      originalImageDimensions: preparedSource?.originalImageDimensions ?? null,
+      preparedSourceDimensions: preparedSource?.preparedSourceDimensions ?? null,
+      cropPlanUsed: preparedSource?.cropPlanUsed ?? null,
       klingRequestDebug,
       rawResponse,
     })
@@ -243,8 +247,65 @@ export async function POST(request: NextRequest) {
   }
 }
 
-function isKlingCanvasSourceType(value: unknown): value is KlingCanvasSourceType {
-  return typeof value === "string" && VALID_SOURCE_TYPES.includes(value as KlingCanvasSourceType)
+function getKlingSubmissionError(rawResponse: KlingRawResponse): {
+  code: number | string | null
+  userMessage: string
+} {
+  if (!rawResponse || typeof rawResponse !== "object" || Array.isArray(rawResponse)) {
+    return {
+      code: null,
+      userMessage: "Kling did not accept the Canvas generation job.",
+    }
+  }
+
+  const code = typeof rawResponse.code === "number" || typeof rawResponse.code === "string"
+    ? rawResponse.code
+    : null
+  const message = typeof rawResponse.message === "string" ? rawResponse.message.trim() : ""
+
+  if (String(code) === "1102" || /account balance not enough/i.test(message)) {
+    return {
+      code,
+      userMessage: "Kling does not have enough account credits for this Canvas generation. Add credits to the connected Kling account, then try again.",
+    }
+  }
+
+  return {
+    code,
+    userMessage: message
+      ? `Kling did not accept the Canvas generation job: ${message}`
+      : "Kling did not accept the Canvas generation job.",
+  }
+}
+
+function isKlingCanvasSourceType(value: unknown): value is KlingCanvasSourceType | "text_prompt" {
+  return typeof value === "string" && VALID_SOURCE_TYPES.includes(value as typeof VALID_SOURCE_TYPES[number])
+}
+
+function isKlingCanvasImageSourceType(value: unknown): value is KlingCanvasSourceType {
+  return value === "album_art" || value === "artist_photo" || value === "release_banner"
+}
+
+async function resolveAndPrepareImageSource({
+  selectedAsset,
+  userId,
+  releaseId,
+  canvasCropPlan,
+}: {
+  selectedAsset: SelectedAsset
+  userId: string
+  releaseId: string
+  canvasCropPlan: CanvasCropPlan | null
+}) {
+  const resolvedSource = await resolveImageSource(selectedAsset, userId, releaseId)
+  if (!resolvedSource) throw new Error("Could not resolve selected image URL.")
+
+  return prepareCanvasSourceImage({
+    sourceUrl: resolvedSource.url,
+    userId,
+    releaseId,
+    cropPlan: canvasCropPlan,
+  })
 }
 
 function parseSelectedAsset(value: unknown): SelectedAsset {
@@ -260,7 +321,7 @@ function parseSelectedAsset(value: unknown): SelectedAsset {
   const record = value as Record<string, unknown>
 
   return {
-    type: isKlingCanvasSourceType(record.type) ? record.type : "none",
+    type: isKlingCanvasImageSourceType(record.type) ? record.type : "none",
     id: typeof record.id === "string" ? record.id : null,
     url: typeof record.url === "string" ? record.url : null,
     storagePath: typeof record.storagePath === "string" ? record.storagePath : null,
@@ -270,32 +331,17 @@ function parseSelectedAsset(value: unknown): SelectedAsset {
 function parseCanvasCropPlan(value: unknown): CanvasCropPlan | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
-  const focusX = clampUnitNumber(record.focusX)
-  const focusY = clampUnitNumber(record.focusY)
+  const crop = clampCanvasCrop({ focusX: record.focusX, focusY: record.focusY, zoom: record.zoom })
   const reason = typeof record.reason === "string" ? record.reason.trim() : ""
   const preserve = Array.isArray(record.preserve)
     ? record.preserve.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 5)
     : []
 
-  if (focusX === null || focusY === null) return null
-
   return {
-    focusX,
-    focusY,
+    ...crop,
     reason,
     preserve,
   }
-}
-
-function clampUnitNumber(value: unknown): number | null {
-  const parsed = typeof value === "number"
-    ? value
-    : typeof value === "string"
-      ? Number(value)
-      : Number.NaN
-
-  if (!Number.isFinite(parsed)) return null
-  return Math.min(1, Math.max(0, parsed))
 }
 
 async function resolveImageSource(asset: SelectedAsset, userId: string, releaseId: string): Promise<{ url: string } | null> {
@@ -359,14 +405,14 @@ async function prepareCanvasSourceImage({
   const cropPlanUsed = cropPlan ?? {
     focusX: 0.5,
     focusY: 0.5,
+    zoom: 1,
     reason: "No saved crop plan was available, so the source image was centered.",
     preserve: [],
   }
-  const extractRegion = calculateCropRegion({
+  const extractRegion = calculateCanvasCropRegion({
     width: originalWidth,
     height: originalHeight,
-    focusX: cropPlanUsed.focusX,
-    focusY: cropPlanUsed.focusY,
+    crop: cropPlanUsed,
   })
   const preparedBuffer = await sharp(sourceBuffer, { failOn: "none" })
     .rotate()
@@ -409,45 +455,6 @@ async function prepareCanvasSourceImage({
       height: CANVAS_SOURCE_HEIGHT,
     },
     cropPlanUsed,
-  }
-}
-
-function calculateCropRegion({
-  width,
-  height,
-  focusX,
-  focusY,
-}: {
-  width: number
-  height: number
-  focusX: number
-  focusY: number
-}): { left: number; top: number; width: number; height: number } {
-  const targetAspect = CANVAS_SOURCE_WIDTH / CANVAS_SOURCE_HEIGHT
-  const sourceAspect = width / height
-
-  if (sourceAspect > targetAspect) {
-    const cropHeight = height
-    const cropWidth = Math.max(1, Math.round(cropHeight * targetAspect))
-    const left = Math.round((width - cropWidth) * Math.min(1, Math.max(0, focusX)))
-
-    return {
-      left: Math.min(width - cropWidth, Math.max(0, left)),
-      top: 0,
-      width: cropWidth,
-      height: cropHeight,
-    }
-  }
-
-  const cropWidth = width
-  const cropHeight = Math.max(1, Math.round(cropWidth / targetAspect))
-  const top = Math.round((height - cropHeight) * Math.min(1, Math.max(0, focusY)))
-
-  return {
-    left: 0,
-    top: Math.min(height - cropHeight, Math.max(0, top)),
-    width: cropWidth,
-    height: cropHeight,
   }
 }
 

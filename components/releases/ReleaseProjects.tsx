@@ -30,6 +30,7 @@ type ReleaseTaskStatusContext = {
 type ReleaseProjectsProps = {
   userId: string
   artistId?: string | null
+  locked?: boolean
   releases: ReleaseProject[]
   loading: boolean
   errorMessage: string
@@ -40,6 +41,7 @@ type ReleaseProjectsProps = {
 export default function ReleaseProjects({
   userId,
   artistId,
+  locked = false,
   releases,
   loading,
   errorMessage,
@@ -50,6 +52,7 @@ export default function ReleaseProjects({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [title, setTitle] = useState("")
+  const [releaseDate, setReleaseDate] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState("")
@@ -108,6 +111,11 @@ export default function ReleaseProjects({
       return
     }
 
+    if (!releaseDate) {
+      setFormError("Choose a release date.")
+      return
+    }
+
     if (!file) {
       setFormError("Choose an MP3 file.")
       return
@@ -145,6 +153,7 @@ export default function ReleaseProjects({
         title: trimmedTitle,
         slug,
         status: "draft",
+        release_date: releaseDate,
         audio_original_filename: file.name,
         audio_file_size: file.size,
       })
@@ -168,6 +177,7 @@ export default function ReleaseProjects({
           title: trimmedTitle,
           slug: fallbackSlug,
           status: "draft",
+          release_date: releaseDate,
           audio_original_filename: file.name,
           audio_file_size: file.size,
         })
@@ -244,6 +254,7 @@ export default function ReleaseProjects({
     }
 
     onCreated(savedUpdatedRelease)
+    sessionStorage.setItem(`release-project-show-top:${savedUpdatedRelease.id}`, "true")
     router.push(`/dashboard/releases/${savedUpdatedRelease.slug}`)
   }
 
@@ -344,6 +355,36 @@ export default function ReleaseProjects({
     onDeleted(release.id)
   }
 
+  if (locked) {
+    return (
+      <section
+        aria-disabled="true"
+        className="rounded-2xl border border-white/8 bg-slate-950/45 p-5 opacity-55 shadow-[0_18px_50px_rgba(0,0,0,0.25)] grayscale backdrop-blur"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Projects</p>
+            <h2 className="mt-1 text-2xl font-semibold text-slate-300">Release Projects</h2>
+          </div>
+          <button
+            type="button"
+            disabled
+            className="inline-flex cursor-not-allowed items-center justify-center rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-500"
+          >
+            Create New Release
+          </button>
+        </div>
+
+        <div className="mt-5 rounded-xl border border-dashed border-white/12 bg-white/[0.02] p-5">
+          <p className="font-medium text-slate-400">Complete your artist foundation to unlock release projects.</p>
+          <p className="mt-2 text-sm leading-6 text-slate-500">
+            Finish Artist Assessment, Colors, Logo, and Biography first.
+          </p>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="rounded-2xl border border-white/12 bg-slate-950/70 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.35)] backdrop-blur">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -361,15 +402,27 @@ export default function ReleaseProjects({
       </div>
 
       {showForm && (
-        <form onSubmit={handleSubmit} className="mt-5 grid gap-4 rounded-xl border border-white/12 bg-white/[0.04] p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,320px)_auto] md:items-end">
+        <form onSubmit={handleSubmit} className="mt-5 grid gap-4 rounded-xl border border-white/12 bg-white/[0.04] p-4 md:grid-cols-2 md:items-end xl:grid-cols-4">
           <label className="block">
             <span className="text-sm font-medium text-slate-200">Release / track title</span>
             <input
               value={title}
               onChange={(event) => setTitle(event.target.value)}
               disabled={submitting}
-              className="mt-2 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-[var(--brand-accent,#FFD84D)]"
+              className="mt-2 h-12 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-[var(--brand-accent,#FFD84D)]"
               placeholder="Midnight Demo"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-sm font-medium text-slate-200">Release date</span>
+            <input
+              type="date"
+              value={releaseDate}
+              onChange={(event) => setReleaseDate(event.target.value)}
+              disabled={submitting}
+              required
+              className="mt-2 h-12 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 text-sm text-white outline-none transition [color-scheme:dark] focus:border-[var(--brand-accent,#FFD84D)]"
             />
           </label>
 
@@ -381,19 +434,19 @@ export default function ReleaseProjects({
               accept=".mp3,audio/mpeg"
               disabled={submitting}
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              className="mt-2 w-full rounded-lg border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-slate-200 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white"
+              className="mt-2 h-12 w-full rounded-lg border border-white/15 bg-slate-950/80 px-2 py-1.5 text-sm text-slate-200 file:mr-3 file:h-8 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:text-sm file:font-medium file:text-white"
             />
           </label>
 
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-12 items-center justify-center rounded-lg border border-transparent bg-[linear-gradient(#080B16,#080B16)_padding-box,linear-gradient(90deg,var(--brand-primary,#00F5FF),var(--brand-secondary,#6C63FF),var(--brand-accent,#FFD84D))_border-box] px-4 text-sm font-bold text-white shadow-[0_0_24px_color-mix(in_srgb,var(--brand-primary,#00F5FF)_32%,transparent),0_12px_28px_rgba(0,0,0,0.35)] transition hover:-translate-y-0.5 hover:brightness-125 hover:shadow-[0_0_32px_color-mix(in_srgb,var(--brand-accent,#FFD84D)_42%,transparent),0_16px_34px_rgba(0,0,0,0.4)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 md:col-span-2 xl:col-span-1"
           >
             {submitting ? "Creating..." : "Create Project"}
           </button>
 
-          {formError && <p className="text-sm text-red-300 md:col-span-3">{formError}</p>}
+          {formError && <p className="text-sm text-red-300 md:col-span-2 xl:col-span-4">{formError}</p>}
         </form>
       )}
 

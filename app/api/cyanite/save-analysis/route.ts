@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { runLyricsExtraction } from "@/lib/lyrics-extraction"
+import { enrichCyanitePlaylistMatches } from "@/lib/cyanite-playlist-matching"
 import { saveTrackAnalysisWithClient } from "@/lib/track-analysis"
-import { CyaniteAudioAnalysisV7Result, Json, TrackAnalysis } from "@/types/track-analysis"
+import { CyaniteAudioAnalysisV7Result } from "@/types/track-analysis"
 
 export const runtime = "nodejs"
 
@@ -167,32 +168,6 @@ const SAVE_ANALYSIS_QUERY = /* GraphQL */ `
       }
       ... on LibraryTrackNotFoundError {
         message
-      }
-    }
-  }
-`
-
-const PLAYLIST_MATCHING_QUERY = /* GraphQL */ `
-  query CyanitePlaylistMatchingForPersistence($trackId: ID!, $first: Int!) {
-    playlistMatching(
-      reference: { library: { trackId: $trackId } }
-      first: $first
-    ) {
-      __typename
-      ... on PlaylistMatchingError {
-        code
-        message
-      }
-      ... on PlaylistMatchingConnection {
-        edges {
-          cursor
-          node {
-            id
-            name
-            description
-            url
-          }
-        }
       }
     }
   }
@@ -473,196 +448,22 @@ async function saveAnalysis(request: NextRequest) {
     trackAnalysisId: savedTrackAnalysis.id,
   })
 
-  const playlistSave = await fetchAndSavePlaylistMatches({
-    accessToken,
-    libraryTrackId: cyaniteLibraryTrackId,
+  const playlistSave = await enrichCyanitePlaylistMatches({
     releaseId,
-    supabase,
+    libraryTrackId: cyaniteLibraryTrackId,
   })
-  const lyricsSave = await runLyricsExtraction(playlistSave.trackAnalysis ?? savedTrackAnalysis)
+  const lyricsSave = await runLyricsExtraction(savedTrackAnalysis)
 
   return NextResponse.json({
     success: true,
     libraryTrackId: cyaniteLibraryTrackId,
     releaseId,
-    trackAnalysis: lyricsSave.trackAnalysis ?? playlistSave.trackAnalysis ?? savedTrackAnalysis,
+    trackAnalysis: lyricsSave.trackAnalysis ?? savedTrackAnalysis,
     playlistMatches: playlistSave.playlistMatches,
-    playlistMatchesError: playlistSave.error,
+    playlistMatchesStatus: playlistSave.status,
+    playlistMatchesError: playlistSave.errorMessage,
     lyricsError: lyricsSave.error,
   })
-}
-
-async function fetchAndSavePlaylistMatches({
-  accessToken,
-  libraryTrackId,
-  releaseId,
-  supabase,
-}: {
-  accessToken: string
-  libraryTrackId: string
-  releaseId: string
-  supabase: ReturnType<typeof createServerClient>
-}): Promise<{
-  trackAnalysis: TrackAnalysis | null
-  playlistMatches: Json | null
-  error: string | null
-}> {
-  console.log("Cyanite save analysis: fetching playlist matches", {
-    libraryTrackId,
-    releaseId,
-    first: 10,
-  })
-
-  const response = await fetch(CYANITE_GRAPHQL_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: PLAYLIST_MATCHING_QUERY,
-      variables: {
-        trackId: libraryTrackId,
-        first: 10,
-      },
-    }),
-  })
-
-  const result = await response.json().catch(() => null)
-  const graphQLErrors = Array.isArray(result?.errors)
-    ? result.errors as CyaniteGraphQLError[]
-    : []
-  const playlistMatching = result?.data?.playlistMatching
-  const playlistResultType = typeof playlistMatching?.__typename === "string"
-    ? playlistMatching.__typename
-    : null
-  const playlistErrorCode = typeof playlistMatching?.code === "string"
-    ? playlistMatching.code
-    : null
-  const playlists = extractPlaylists(playlistMatching)
-  const playlistMatches = toJsonOrNull({
-    libraryTrackId,
-    resultType: playlistResultType,
-    errorCode: playlistErrorCode,
-    message: typeof playlistMatching?.message === "string" ? playlistMatching.message : null,
-    playlists,
-  })
-
-  console.log("Cyanite save analysis: playlist matching response summary", {
-    libraryTrackId,
-    releaseId,
-    httpStatus: response.status,
-    resultType: playlistResultType,
-    errorCode: playlistErrorCode,
-    playlistCount: playlists.length,
-    graphQLErrorCount: graphQLErrors.length,
-  })
-
-  if (!response.ok || graphQLErrors.length > 0) {
-    const errorMessage = graphQLErrors
-      .map((error) => typeof error.message === "string" ? error.message : null)
-      .filter(Boolean)
-      .join("; ") || `Cyanite playlist matching failed with status ${response.status}.`
-
-    console.error("Cyanite save analysis: playlist matching request failed", {
-      libraryTrackId,
-      releaseId,
-      error: errorMessage,
-    })
-
-    return {
-      trackAnalysis: null,
-      playlistMatches,
-      error: errorMessage,
-    }
-  }
-
-  const { data, error } = await supabase
-    .from("track_analysis")
-    .upsert(
-      {
-        release_id: releaseId,
-        playlist_matches: playlistMatches,
-      },
-      { onConflict: "release_id" }
-    )
-    .select("*")
-    .single()
-
-  console.log("Cyanite save analysis: playlist matches save completed", {
-    libraryTrackId,
-    releaseId,
-    playlistCount: playlists.length,
-    success: Boolean(data) && !error,
-    trackAnalysisId: data && typeof (data as TrackAnalysis).id === "string" ? (data as TrackAnalysis).id : null,
-    error: error?.message ?? null,
-  })
-
-  if (error) {
-    return {
-      trackAnalysis: null,
-      playlistMatches,
-      error: error.message,
-    }
-  }
-
-  return {
-    trackAnalysis: data as TrackAnalysis,
-    playlistMatches,
-    error: null,
-  }
-}
-
-function extractPlaylists(playlistMatching: unknown) {
-  if (!isRecord(playlistMatching) || !Array.isArray(playlistMatching.edges)) {
-    return []
-  }
-
-  return playlistMatching.edges.flatMap((edge) => {
-    if (!isRecord(edge) || !isRecord(edge.node)) {
-      return []
-    }
-
-    return [{
-      id: typeof edge.node.id === "string" ? edge.node.id : null,
-      name: typeof edge.node.name === "string" ? edge.node.name : null,
-      description: typeof edge.node.description === "string" ? edge.node.description : null,
-      url: typeof edge.node.url === "string" ? edge.node.url : null,
-    }]
-  })
-}
-
-function toJsonOrNull(value: unknown): Json | null {
-  if (value === null || value === undefined) {
-    return null
-  }
-
-  if (isJson(value)) {
-    return value
-  }
-
-  return null
-}
-
-function isJson(value: unknown): value is Json {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return true
-  }
-
-  if (Array.isArray(value)) {
-    return value.every(isJson)
-  }
-
-  if (typeof value === "object") {
-    return Object.values(value).every(isJson)
-  }
-
-  return false
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
