@@ -1,8 +1,5 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
-import { supabaseAdmin } from "@/lib/supabase-admin"
-import { downloadExternalImageAsWebp } from "@/lib/external-image"
-import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -33,6 +30,15 @@ type ArtistLogoRecord = {
 
 export async function POST(request: NextRequest) {
   try {
+    const [
+      { supabaseAdmin },
+      { downloadExternalImageAsWebp },
+      { generateIdeogramImages, IdeogramGenerationError },
+    ] = await Promise.all([
+      import("@/lib/supabase-admin"),
+      import("@/lib/external-image"),
+      import("@/lib/ideogram"),
+    ])
     const apiKey = process.env.IDEOGRAM_API_KEY
 
     if (!apiKey) {
