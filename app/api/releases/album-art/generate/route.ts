@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
-import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { downloadExternalImage } from "@/lib/external-image"
 import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
 import { buildAlbumArtGenerationInput } from "@/lib/album-art-prompt"
 
@@ -233,18 +233,18 @@ export async function POST(request: NextRequest) {
 
       if (typeof imageUrl !== "string") continue
 
-      let imageBytes: Buffer
+      let downloadedImage: Awaited<ReturnType<typeof downloadExternalImage>>
       try {
-        imageBytes = await downloadExternalImageAsWebp(imageUrl)
+        downloadedImage = await downloadExternalImage(imageUrl)
       } catch (error) {
         console.error("Album art image download failed:", error)
         continue
       }
-      const storagePath = `${user.id}/${releaseRow.id}/artwork/temp/${uniquePrefix}-${index}.webp`
+      const storagePath = `${user.id}/${releaseRow.id}/artwork/temp/${uniquePrefix}-${index}.${downloadedImage.extension}`
       const { error: uploadError } = await supabaseAdmin.storage
         .from(RELEASE_ARTWORK_BUCKET)
-        .upload(storagePath, imageBytes, {
-          contentType: "image/webp",
+        .upload(storagePath, downloadedImage.bytes, {
+          contentType: downloadedImage.contentType,
           upsert: false,
         })
 

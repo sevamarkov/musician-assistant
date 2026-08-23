@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import OpenAI from "openai"
 import { supabaseAdmin } from "@/lib/supabase-admin"
-import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { downloadExternalImage } from "@/lib/external-image"
 import { generateIdeogramImages } from "@/lib/ideogram"
 
 export const runtime = "nodejs"
@@ -301,7 +301,7 @@ export async function POST(request: NextRequest) {
         return { failure: { type: plan.promptType, error: "No directed prompt returned." } }
       }
 
-      let imageBytes: Buffer
+      let downloadedImage: Awaited<ReturnType<typeof downloadExternalImage>>
       try {
         const [image] = await generateIdeogramImages({
           apiKey,
@@ -309,7 +309,7 @@ export async function POST(request: NextRequest) {
           aspectRatio: mockupFormat === "reel" ? "9x16" : "4x5",
           count: 1,
         })
-        imageBytes = await downloadExternalImageAsWebp(image.url)
+        downloadedImage = await downloadExternalImage(image.url)
       } catch (error) {
         console.error("Social mockup image generation failed", {
           promptType: plan.promptType,
@@ -318,11 +318,11 @@ export async function POST(request: NextRequest) {
         return { failure: { type: plan.promptType, error: "Could not generate or download image." } }
       }
       const pathLabel = plan.previewType === "post" ? `option-${plan.optionNumber ?? planIndex + 1}` : plan.shotType ?? `mockup-${planIndex + 1}`
-      const storagePath = `${user.id}/${releaseRow.id}/${publishingTask.task_code}/${batchId}-${pathLabel}.webp`
+      const storagePath = `${user.id}/${releaseRow.id}/${publishingTask.task_code}/${batchId}-${pathLabel}.${downloadedImage.extension}`
       const { error: uploadError } = await supabaseAdmin.storage
         .from(CONTENT_MOCKUPS_BUCKET)
-        .upload(storagePath, imageBytes, {
-          contentType: "image/webp",
+        .upload(storagePath, downloadedImage.bytes, {
+          contentType: downloadedImage.contentType,
           upsert: false,
         })
 

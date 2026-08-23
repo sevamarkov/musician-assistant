@@ -9,7 +9,7 @@ values
   ('release-audio', 'release-audio', false, 104857600, array['audio/mpeg']),
   ('release-artwork', 'release-artwork', false, 15728640, array['image/jpeg', 'image/png', 'image/webp']),
   ('release-canvas', 'release-canvas', false, 104857600, array['image/webp', 'video/mp4']),
-  ('release-content-mockups', 'release-content-mockups', true, 15728640, array['image/webp'])
+  ('release-content-mockups', 'release-content-mockups', true, 15728640, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do update
 set public = excluded.public,
     file_size_limit = excluded.file_size_limit,

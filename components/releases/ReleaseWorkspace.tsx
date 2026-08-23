@@ -5076,7 +5076,11 @@ function AlbumArtModal({
                       This is the current selected artwork. You can upload a replacement or generate new options below.
                     </p>
                     <a
-                      href={buildArtworkDownloadUrl(release.id, selectedArtwork?.storagePath ?? task.ai_output, `${release.slug || release.title}-album-art.webp`)}
+                      href={buildArtworkDownloadUrl(
+                        release.id,
+                        selectedArtwork?.storagePath ?? task.ai_output,
+                        `${release.slug || release.title}-album-art.${getExtensionFromPath(selectedArtwork?.storagePath ?? task.ai_output ?? "")}`
+                      )}
                       className="mt-4 inline-flex rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
                     >
                       Download artwork
@@ -5184,7 +5188,7 @@ function AlbumArtModal({
                             <img src={option.signedUrl} alt={`Generated album art option ${index + 1}`} className="aspect-square w-full object-cover" />
                           </button>
                           <a
-                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `album-art-option-${index + 1}.webp`)}
+                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `album-art-option-${index + 1}.${getExtensionFromPath(option.storagePath)}`)}
                             className="absolute right-3 top-3 rounded-lg border border-white/20 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-white opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
                           >
                             Download
@@ -5363,7 +5367,11 @@ function BannersModal({
                       This is the current selected banner. You can upload a replacement or generate new options below.
                     </p>
                     <a
-                      href={buildArtworkDownloadUrl(release.id, selectedBanner?.storagePath ?? task.ai_output, `${release.slug || release.title}-banner.webp`)}
+                      href={buildArtworkDownloadUrl(
+                        release.id,
+                        selectedBanner?.storagePath ?? task.ai_output,
+                        `${release.slug || release.title}-banner.${getExtensionFromPath(selectedBanner?.storagePath ?? task.ai_output ?? "")}`
+                      )}
                       className="mt-4 inline-flex rounded-lg border border-[var(--release-accent)]/40 bg-[color:var(--release-accent)]/10 px-4 py-2 text-sm font-semibold text-[var(--release-accent)] transition hover:bg-[color:var(--release-accent)]/15"
                     >
                       Download banner
@@ -5478,7 +5486,7 @@ function BannersModal({
                             </span>
                           )}
                           <a
-                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `release-banner-option-${index + 1}.webp`)}
+                            href={buildArtworkDownloadUrl(release.id, option.storagePath, `release-banner-option-${index + 1}.${getExtensionFromPath(option.storagePath)}`)}
                             className="absolute right-3 top-3 rounded-lg border border-white/20 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-white opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
                           >
                             Download

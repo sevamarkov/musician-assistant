@@ -1,13 +1,12 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
-import sharp from "sharp"
 import {
   buildKlingCanvasPayload,
   buildKlingCanvasTextPayload,
   KlingCanvasSourceType,
 } from "@/lib/kling/canvasPayload"
 import { supabaseAdmin } from "@/lib/supabase-admin"
-import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { downloadExternalImage } from "@/lib/external-image"
 import { calculateCanvasCropRegion, CANVAS_TARGET_HEIGHT, CANVAS_TARGET_WIDTH, clampCanvasCrop } from "@/lib/canvas-crop"
 
 export const runtime = "nodejs"
@@ -392,8 +391,9 @@ async function prepareCanvasSourceImage({
   preparedSourceDimensions: ImageDimensions
   cropPlanUsed: CanvasCropPlan
 }> {
-  const sourceBuffer = await downloadExternalImageAsWebp(sourceUrl)
-  const image = sharp(sourceBuffer, { failOn: "none" }).rotate()
+  const { default: sharp } = await import("sharp")
+  const downloadedImage = await downloadExternalImage(sourceUrl)
+  const image = sharp(downloadedImage.bytes, { failOn: "none" }).rotate()
   const metadata = await image.metadata()
   const originalWidth = metadata.width
   const originalHeight = metadata.height
@@ -414,7 +414,7 @@ async function prepareCanvasSourceImage({
     height: originalHeight,
     crop: cropPlanUsed,
   })
-  const preparedBuffer = await sharp(sourceBuffer, { failOn: "none" })
+  const preparedBuffer = await sharp(downloadedImage.bytes, { failOn: "none" })
     .rotate()
     .extract(extractRegion)
     .resize(CANVAS_SOURCE_WIDTH, CANVAS_SOURCE_HEIGHT, {
