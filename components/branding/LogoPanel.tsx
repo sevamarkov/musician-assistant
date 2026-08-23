@@ -103,10 +103,10 @@ export default function LogoPanel({ artistId, selectedLogoId, onBack, onSaved, o
         body: JSON.stringify({ artistId }),
       })
 
-      const result = await response.json().catch(() => null)
+      const result = await readJsonResponse(response)
 
       if (!response.ok || !result?.success) {
-        const message = result?.details || result?.error || "Logo generation failed."
+        const message = stringifyError(result?.details || result?.error || result?.parseError || `Logo generation failed with HTTP ${response.status}.`)
         setErrorMessage(`Could not generate logos: ${message}`)
         console.error("Error generating artist logos:", result)
         return
@@ -475,5 +475,30 @@ function getStoragePathFromPublicUrl(url: string): string | null {
     return decodeURIComponent(pathname.slice(bucketIndex + bucketPrefix.length))
   } catch {
     return null
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<Record<string, unknown> | null> {
+  const text = await response.text().catch(() => "")
+  if (!text) return null
+
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : { parseError: text.slice(0, 240) }
+  } catch {
+    return { parseError: text.slice(0, 240) }
+  }
+}
+
+function stringifyError(value: unknown): string {
+  if (typeof value === "string") return value
+  if (!value) return "Logo generation failed."
+
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return "Logo generation failed."
   }
 }

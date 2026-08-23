@@ -27,11 +27,13 @@ type IdeogramImage = {
 
 export class IdeogramGenerationError extends Error {
   status: number | null
+  providerDetails: unknown
 
-  constructor(message: string, status: number | null = null) {
+  constructor(message: string, status: number | null = null, providerDetails: unknown = null) {
     super(message)
     this.name = "IdeogramGenerationError"
     this.status = status
+    this.providerDetails = providerDetails
   }
 }
 
@@ -78,8 +80,15 @@ export async function generateIdeogramImages({
 
   const result = await response.json().catch(() => null)
   if (!response.ok) {
-    console.error("Ideogram generation request failed", { status: response.status })
-    throw new IdeogramGenerationError("The image provider could not complete this request. Please try again.", response.status)
+    const providerMessage = getProviderMessage(result)
+    console.error("Ideogram generation request failed", { status: response.status, providerMessage, result })
+    throw new IdeogramGenerationError(
+      providerMessage
+        ? `The image provider could not complete this request: ${providerMessage}`
+        : "The image provider could not complete this request. Please try again.",
+      response.status,
+      result
+    )
   }
 
   const images = Array.isArray(result?.data)
@@ -94,4 +103,26 @@ export async function generateIdeogramImages({
   }
 
   return images
+}
+
+function getProviderMessage(result: unknown): string {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return ""
+
+  const record = result as Record<string, unknown>
+  const candidates = [
+    record.message,
+    record.error,
+    record.detail,
+    record.details,
+  ]
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim().slice(0, 300)
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      const nested = getProviderMessage(candidate)
+      if (nested) return nested
+    }
+  }
+
+  return ""
 }

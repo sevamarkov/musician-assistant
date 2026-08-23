@@ -2,8 +2,10 @@ import { createServerClient } from "@supabase/ssr"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
 
 export const runtime = "nodejs"
+export const maxDuration = 60
 
 const ARTIST_BANNERS_BUCKET = "artist-banners"
 const MAX_GENERATION_ATTEMPTS = 5
@@ -146,51 +148,49 @@ export async function POST(request: NextRequest) {
       chipValues,
     })
 
-    const formData = new FormData()
-    formData.append("prompt", generatedPrompt)
-    formData.append("rendering_speed", "TURBO")
-    formData.append("aspect_ratio", "16x9")
-    formData.append("style_type", "DESIGN")
-    formData.append("num_images", String(IMAGES_PER_ATTEMPT))
-    formData.append("magic_prompt", "AUTO")
-
-    const ideogramResponse = await fetch("https://api.ideogram.ai/v1/ideogram-v3/generate", {
-      method: "POST",
-      headers: {
-        "Api-Key": apiKey,
-      },
-      body: formData,
-    })
-    const ideogramResult = await ideogramResponse.json().catch(() => null)
-
-    if (!ideogramResponse.ok) {
-      console.error("Ideogram artist banner generation failed:", ideogramResult)
+    let generatedImages
+    try {
+      generatedImages = await generateIdeogramImages({
+        apiKey,
+        prompt: generatedPrompt,
+        aspectRatio: "16x9",
+        count: IMAGES_PER_ATTEMPT,
+        styleType: "DESIGN",
+      })
+    } catch (error) {
+      const message = error instanceof IdeogramGenerationError
+        ? error.message
+        : "Ideogram banner generation failed."
+      console.error("Ideogram artist banner generation failed:", error)
       return NextResponse.json(
-        { success: false, error: "Ideogram banner generation failed.", details: ideogramResult },
-        { status: 500 }
-      )
-    }
-
-    const generatedImages = ideogramResult?.data
-
-    if (!Array.isArray(generatedImages) || generatedImages.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Ideogram returned no banner options." },
+        {
+          success: false,
+          error: message,
+          details: error instanceof IdeogramGenerationError
+            ? { providerStatus: error.status, providerDetails: error.providerDetails }
+            : null,
+        },
         { status: 500 }
       )
     }
 
     const generationBatchId = crypto.randomUUID()
     const savedBanners = []
+    const saveFailures: string[] = []
 
     for (const [index, image] of generatedImages.slice(0, IMAGES_PER_ATTEMPT).entries()) {
       const imageUrl = image?.url
-      if (typeof imageUrl !== "string") continue
+      if (typeof imageUrl !== "string") {
+        saveFailures.push(`Generated banner ${index + 1} is missing a URL.`)
+        continue
+      }
 
       let webpBuffer: Buffer
       try {
         webpBuffer = await downloadExternalImageAsWebp(imageUrl)
       } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown download error."
+        saveFailures.push(`Generated banner ${index + 1} could not be downloaded: ${message}`)
         console.error("Artist banner image download failed:", error)
         continue
       }
@@ -204,6 +204,7 @@ export async function POST(request: NextRequest) {
         })
 
       if (uploadError) {
+        saveFailures.push(`Generated banner ${index + 1} could not be uploaded to storage: ${uploadError.message}`)
         console.error("Artist banner upload failed:", uploadError)
         continue
       }
@@ -221,13 +222,14 @@ export async function POST(request: NextRequest) {
           public_url: publicUrlData.publicUrl,
           prompt: generatedPrompt,
           chip_values: chipValues,
-          ideogram_response: ideogramResult,
+          ideogram_response: { imageCount: generatedImages.length },
           generation_batch_id: generationBatchId,
         })
         .select("id, user_id, artist_id, storage_path, public_url, prompt, chip_values, generation_batch_id, created_at")
         .single()
 
       if (insertError) {
+        saveFailures.push(`Generated banner ${index + 1} record could not be saved: ${insertError.message}`)
         console.error("Artist banner insert failed:", insertError)
         await supabaseAdmin.storage.from(ARTIST_BANNERS_BUCKET).remove([storagePath])
         continue
@@ -238,7 +240,11 @@ export async function POST(request: NextRequest) {
 
     if (savedBanners.length === 0) {
       return NextResponse.json(
-        { success: false, error: "Could not save generated banner options." },
+        {
+          success: false,
+          error: "Could not save generated banner options.",
+          details: saveFailures,
+        },
         { status: 500 }
       )
     }

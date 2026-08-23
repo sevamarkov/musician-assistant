@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 import { supabaseAdmin } from "@/lib/supabase-admin"
 import { downloadExternalImageAsWebp } from "@/lib/external-image"
+import { generateIdeogramImages, IdeogramGenerationError } from "@/lib/ideogram"
+
+export const runtime = "nodejs"
+export const maxDuration = 60
 
 type ArtistRecord = {
   id?: string
@@ -130,55 +134,41 @@ export async function POST(request: NextRequest) {
       "No extra words, no misspellings, no incorrect letters, no placeholder text.",
     ].filter(Boolean).join(" ")
 
-    const formData = new FormData()
-    formData.append("prompt", generatedPrompt)
-    formData.append("rendering_speed", "TURBO")
-    formData.append("aspect_ratio", "1x1")
-    formData.append("style_type", "DESIGN")
-    formData.append("num_images", "4")
-    formData.append("magic_prompt", "AUTO")
-
-    const response = await fetch("https://api.ideogram.ai/v1/ideogram-v3/generate", {
-      method: "POST",
-      headers: {
-        "Api-Key": apiKey,
-      },
-      body: formData,
-    })
-
-    const result = await response.json()
-
-    if (!response.ok) {
+    let generatedImages
+    try {
+      generatedImages = await generateIdeogramImages({
+        apiKey,
+        prompt: generatedPrompt,
+        aspectRatio: "1x1",
+        count: 4,
+        styleType: "DESIGN",
+      })
+    } catch (error) {
+      const message = error instanceof IdeogramGenerationError
+        ? error.message
+        : "Logo generation failed."
+      console.error("Ideogram artist logo generation failed:", error)
       return NextResponse.json(
         {
           success: false,
-          error: "Ideogram generation failed",
-          details: result,
-        },
-        { status: 500 }
-      )
-    }
-
-    const generatedImages = result.data
-
-    if (!Array.isArray(generatedImages) || generatedImages.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Ideogram generation returned no images",
-          details: result,
+          error: message,
+          details: error instanceof IdeogramGenerationError
+            ? { providerStatus: error.status, providerDetails: error.providerDetails }
+            : null,
         },
         { status: 500 }
       )
     }
 
     const savedLogos = []
+    const saveFailures: string[] = []
     const timestamp = Date.now()
 
     for (const [index, image] of generatedImages.entries()) {
       const imageUrl = image?.url
 
       if (!imageUrl) {
+        saveFailures.push(`Generated logo ${index + 1} is missing a URL.`)
         console.error(`Generated logo ${index} is missing a URL.`)
         continue
       }
@@ -186,8 +176,10 @@ export async function POST(request: NextRequest) {
       let imageBuffer: Buffer
       try {
         imageBuffer = await downloadExternalImageAsWebp(imageUrl)
-      } catch {
-        console.error(`Generated logo ${index} could not be downloaded.`)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown download error."
+        saveFailures.push(`Generated logo ${index + 1} could not be downloaded: ${message}`)
+        console.error(`Generated logo ${index} could not be downloaded:`, error)
         continue
       }
       const storagePath = `${artistId}/logo-${timestamp}-${index}.webp`
@@ -200,6 +192,7 @@ export async function POST(request: NextRequest) {
         })
 
       if (uploadError) {
+        saveFailures.push(`Generated logo ${index + 1} could not be uploaded to storage: ${uploadError.message}`)
         console.error(`Generated logo ${index} could not be stored:`, uploadError.message)
         continue
       }
@@ -222,6 +215,7 @@ export async function POST(request: NextRequest) {
 
       if (insertError) {
         await supabaseAdmin.storage.from("artist-logos").remove([storagePath])
+        saveFailures.push(`Generated logo ${index + 1} record could not be saved: ${insertError.message}`)
         console.error(`Generated logo ${index} record could not be saved:`, insertError.message)
         continue
       }
@@ -230,7 +224,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (savedLogos.length === 0) {
-      return NextResponse.json({ success: false, error: "Could not save generated logo options." }, { status: 500 })
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Could not save generated logo options.",
+          details: saveFailures,
+        },
+        { status: 500 }
+      )
     }
 
     return NextResponse.json({

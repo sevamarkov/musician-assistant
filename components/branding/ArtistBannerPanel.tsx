@@ -151,10 +151,10 @@ export default function ArtistBannerPanel({
           chipValues: selectedChips,
         }),
       })
-      const result = await response.json().catch(() => null)
+      const result = await readJsonResponse(response)
 
       if (!response.ok || !result?.success) {
-        const message = stringifyError(result?.details || result?.error || "Banner generation failed.")
+        const message = stringifyError(result?.details || result?.error || result?.parseError || `Banner generation failed with HTTP ${response.status}.`)
         setErrorMessage(`Could not generate banners: ${message}`)
         console.error("Error generating artist banners:", result)
         return
@@ -490,5 +490,19 @@ function stringifyError(value: unknown): string {
     return JSON.stringify(value)
   } catch {
     return "Unexpected error."
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<Record<string, unknown> | null> {
+  const text = await response.text().catch(() => "")
+  if (!text) return null
+
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : { parseError: text.slice(0, 240) }
+  } catch {
+    return { parseError: text.slice(0, 240) }
   }
 }
