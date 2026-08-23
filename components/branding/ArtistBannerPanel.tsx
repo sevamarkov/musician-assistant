@@ -270,7 +270,7 @@ export default function ArtistBannerPanel({
       const objectUrl = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = objectUrl
-      link.download = `artist-banner-${banner.id}.webp`
+      link.download = `artist-banner-${banner.id}.${getExtensionFromUrl(banner.public_url)}`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -490,6 +490,15 @@ function stringifyError(value: unknown): string {
     return JSON.stringify(value)
   } catch {
     return "Unexpected error."
+  }
+}
+
+function getExtensionFromUrl(url: string): string {
+  try {
+    const pathname = new URL(url).pathname
+    return pathname.split(".").pop()?.toLowerCase() || "png"
+  } catch {
+    return "png"
   }
 }
 

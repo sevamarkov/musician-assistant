@@ -5,7 +5,7 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values
   ('avatars', 'avatars', true, 4194304, array['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
   ('artist-logos', 'artist-logos', true, 8388608, array['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
-  ('artist-banners', 'artist-banners', true, 15728640, array['image/webp']),
+  ('artist-banners', 'artist-banners', true, 15728640, array['image/jpeg', 'image/png', 'image/webp']),
   ('release-audio', 'release-audio', false, 104857600, array['audio/mpeg']),
   ('release-artwork', 'release-artwork', false, 15728640, array['image/jpeg', 'image/png', 'image/webp']),
   ('release-canvas', 'release-canvas', false, 104857600, array['image/webp', 'video/mp4']),

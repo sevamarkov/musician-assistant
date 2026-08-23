@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   try {
     const [
       { supabaseAdmin },
-      { downloadExternalImageAsWebp },
+      { downloadExternalImage },
       { generateIdeogramImages, IdeogramGenerationError },
     ] = await Promise.all([
       import("@/lib/supabase-admin"),
@@ -179,21 +179,21 @@ export async function POST(request: NextRequest) {
         continue
       }
 
-      let imageBuffer: Buffer
+      let downloadedImage
       try {
-        imageBuffer = await downloadExternalImageAsWebp(imageUrl)
+        downloadedImage = await downloadExternalImage(imageUrl)
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown download error."
         saveFailures.push(`Generated logo ${index + 1} could not be downloaded: ${message}`)
         console.error(`Generated logo ${index} could not be downloaded:`, error)
         continue
       }
-      const storagePath = `${artistId}/logo-${timestamp}-${index}.webp`
+      const storagePath = `${artistId}/logo-${timestamp}-${index}.${downloadedImage.extension}`
 
       const { error: uploadError } = await supabaseAdmin.storage
         .from("artist-logos")
-        .upload(storagePath, imageBuffer, {
-          contentType: "image/webp",
+        .upload(storagePath, downloadedImage.bytes, {
+          contentType: downloadedImage.contentType,
           upsert: false,
         })
 
