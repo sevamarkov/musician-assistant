@@ -5,7 +5,7 @@ const PROTECTED_ROUTES = ["/dashboard", "/onboarding", "/profile/edit"]
 const LOGIN_ROUTE = "/login"
 const AUTH_ROUTE = "/auth"
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request })
 
   const supabase = createServerClient(
