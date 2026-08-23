@@ -1,7 +1,5 @@
 import "server-only"
 
-import sharp from "sharp"
-
 const MAX_EXTERNAL_IMAGE_BYTES = 15 * 1024 * 1024
 const MAX_EXTERNAL_IMAGE_PIXELS = 40_000_000
 const DOWNLOAD_TIMEOUT_MS = 20_000
@@ -52,6 +50,7 @@ export async function downloadExternalImage(sourceUrl: string): Promise<Download
 }
 
 export async function downloadExternalImageAsWebp(sourceUrl: string): Promise<Buffer> {
+  const { default: sharp } = await import("sharp")
   const url = new URL(sourceUrl)
   if (url.protocol !== "https:") {
     throw new Error("External image URL must use HTTPS.")
